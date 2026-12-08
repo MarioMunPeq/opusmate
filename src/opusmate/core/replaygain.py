@@ -8,11 +8,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from opusmate.core.convert import ToolInfo
+from opusmate.core.tools import find_bundled_tool
 
 RSGAIN_HELP = (
     "Instala rsgain y ponlo en el PATH, o indica su ruta con --rsgain. "
     "Descárgalo en https://github.com/complexlogic/rsgain/releases"
 )
+
+# Equivalente a la pista del preset ``no_album`` de rsgain: escribir tags,
+# objetivo -18 LUFS, protección de clipping y saltar archivos ya normalizados.
+CUSTOM_OPTIONS = ["custom", "-s", "i", "-l", "-18", "-c", "p", "-m", "0", "-S", "-q"]
+# Evita superar el límite de longitud de línea de comandos en Windows.
+BATCH_SIZE = 100
 
 
 @dataclass(frozen=True)
@@ -20,7 +27,7 @@ class NormalizeResult:
     """Resultado de normalizar uno o varios archivos."""
 
     success: bool
-    command: list[str]
+    commands: list[list[str]]
     error: str | None = None
 
 
@@ -45,10 +52,14 @@ def _version(executable: Path) -> str | None:
 
 
 def find_rsgain(explicit: Path | str | None = None) -> Path | None:
-    """Busca rsgain en la ruta indicada, en el PATH o en Documentos."""
+    """Busca rsgain: ruta explícita, empaquetado, PATH y Documentos."""
     if explicit is not None:
         candidate = Path(explicit).expanduser()
         return candidate if candidate.is_file() else None
+
+    bundled = find_bundled_tool("rsgain")
+    if bundled is not None:
+        return bundled
 
     executable = shutil.which("rsgain")
     if executable:
@@ -82,54 +93,80 @@ def check_rsgain(explicit: Path | str | None = None) -> ToolInfo:
     )
 
 
+def build_commands(paths: list[Path], executable: Path | str) -> list[list[str]]:
+    """Construye los comandos de rsgain según lo que se le pase.
+
+    ``easy`` solo acepta una carpeta; para una lista de archivos se usa
+    ``custom`` (el modo por pista del preset ``no_album``), en lotes.
+    """
+    if len(paths) == 1 and paths[0].is_dir():
+        return [
+            [
+                str(executable),
+                "easy",
+                "-p",
+                "no_album",
+                "-S",
+                "-q",
+                "-m",
+                "4",
+                str(paths[0]),
+            ]
+        ]
+
+    files = [str(path) for path in paths]
+    return [
+        [str(executable), *CUSTOM_OPTIONS, *files[index : index + BATCH_SIZE]]
+        for index in range(0, len(files), BATCH_SIZE)
+    ]
+
+
 def normalize_files(
     paths: list[Path],
     executable: Path | str,
     *,
     dry_run: bool = False,
 ) -> NormalizeResult:
-    """Aplica ReplayGain a los archivos indicados.
+    """Aplica ReplayGain a una carpeta o a una lista de archivos.
 
-    Se mantienen las opciones del script original: modo pista (sin álbum),
-    saltar archivos que ya tengan ReplayGain y usar 4 hilos.
+    - Una carpeta se procesa con ``rsgain easy -p no_album`` (recursivo y con
+      4 hilos), igual que el script original.
+    - Una lista de archivos se procesa con ``rsgain custom`` en modo pista.
+    - En ambos casos se saltan los archivos que ya tengan ReplayGain.
     """
-    command = [
-        str(executable),
-        "easy",
-        "-p",
-        "no_album",
-        "-S",
-        "-m",
-        "4",
-        *[str(path) for path in paths],
-    ]
-    if dry_run:
-        return NormalizeResult(success=True, command=command)
+    commands = build_commands(paths, executable)
+    if dry_run or not commands:
+        return NormalizeResult(success=True, commands=commands)
 
-    try:
-        process = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-    except FileNotFoundError:
-        return NormalizeResult(
-            success=False,
-            command=command,
-            error="No se encontró el ejecutable de rsgain",
-        )
-    except OSError as exc:
-        return NormalizeResult(
-            success=False,
-            command=command,
-            error=f"No se pudo ejecutar rsgain: {exc}",
-        )
+    for command in commands:
+        try:
+            process = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except FileNotFoundError:
+            return NormalizeResult(
+                success=False,
+                commands=commands,
+                error="No se encontró el ejecutable de rsgain",
+            )
+        except OSError as exc:
+            return NormalizeResult(
+                success=False,
+                commands=commands,
+                error=f"No se pudo ejecutar rsgain: {exc}",
+            )
 
-    if process.returncode != 0:
-        detail = (process.stderr or process.stdout or "").strip()
-        last_line = detail.splitlines()[-1] if detail else "error desconocido"
-        return NormalizeResult(success=False, command=command, error=f"rsgain falló: {last_line}")
+        if process.returncode != 0:
+            detail = (process.stderr or process.stdout or "").strip()
+            last_line = detail.splitlines()[-1] if detail else "error desconocido"
+            return NormalizeResult(
+                success=False,
+                commands=commands,
+                error=f"rsgain falló: {last_line}",
+            )
 
-    return NormalizeResult(success=True, command=command)
+    return NormalizeResult(success=True, commands=commands)

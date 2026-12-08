@@ -25,7 +25,7 @@ from rich.table import Table
 
 from opusmate import __version__
 from opusmate.core.convert import check_ffmpeg
-from opusmate.core.files import SUPPORTED_EXTENSIONS, iter_audio_files
+from opusmate.core.files import SUPPORTED_EXTENSIONS, default_output_dir, iter_audio_files
 from opusmate.core.naming import DEFAULT_TEMPLATE, TEMPLATE_FIELDS
 from opusmate.core.pipeline import (
     ConversionJob,
@@ -58,6 +58,7 @@ STATUS_LABEL = {
     JobStatus.FAILED: "[red]fallido[/red]",
     JobStatus.DRY_RUN: "[cyan]simulado[/cyan]",
     JobStatus.PENDING: "[dim]pendiente[/dim]",
+    JobStatus.CANCELLED: "[yellow]cancelado[/yellow]",
 }
 
 
@@ -172,6 +173,8 @@ def _print_summary(
     table.add_row("Fallidos", str(counts[JobStatus.FAILED]))
     if counts[JobStatus.DRY_RUN]:
         table.add_row("Simulados", str(counts[JobStatus.DRY_RUN]))
+    if counts[JobStatus.CANCELLED]:
+        table.add_row("Cancelados", str(counts[JobStatus.CANCELLED]))
     table.add_row("Salida", escape(str(output_dir)))
     table.add_row("Normalización", escape(normalize_note))
     table.add_row("Tiempo", _format_elapsed(elapsed))
@@ -300,7 +303,7 @@ def convert_command(
         _fail(str(exc))
 
     cleanup_rules = _load_rules(rules)
-    output_dir = output or ((source / "opus") if source.is_dir() else source.parent / "opus")
+    output_dir = output or default_output_dir([source])
 
     info = check_ffmpeg()
     if not info.found:
@@ -509,7 +512,10 @@ def normalize_command(
         _fail(f"No se encontraron archivos de audio en {source}")
 
     started = time.monotonic()
-    result = normalize_files(files, info.path, dry_run=dry_run)
+    # Una carpeta se procesa en modo easy (recursivo y multihilo); una lista de
+    # archivos concretos se procesa en modo custom.
+    targets = [source] if source.is_dir() else files
+    result = normalize_files(targets, info.path, dry_run=dry_run)
     if not result.success:
         _fail(result.error or "rsgain falló")
 
@@ -522,8 +528,9 @@ def normalize_command(
     table.add_row("Tiempo", _format_elapsed(time.monotonic() - started))
     console.print(table)
     if dry_run:
-        console.print("[dim]Comando que se ejecutaría:[/dim]")
-        console.print(" ".join(result.command), markup=False)
+        console.print("[dim]Comando(s) que se ejecutarían:[/dim]")
+        for command in result.commands:
+            console.print(" ".join(command), markup=False)
 
 
 @app.command("scan")
@@ -598,6 +605,19 @@ def scan_command(
         _warn(f"{corrupt} archivo(s) con problemas de lectura")
         raise typer.Exit(1)
     _ok(f"{len(entries)} archivo(s) correctos")
+
+
+@app.command("gui")
+def gui_command() -> None:
+    """Abre la interfaz gráfica (arrastrar y soltar)."""
+    try:
+        from opusmate.gui import main as gui_main
+    except ImportError as exc:
+        _fail(
+            "No se pudo abrir la interfaz gráfica.",
+            f'{exc}\n\nInstala las dependencias con: pip install "opusmate[gui]"',
+        )
+    gui_main()
 
 
 def main() -> None:

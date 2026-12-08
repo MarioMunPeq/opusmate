@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 
 # Formatos de entrada que el script original sabía abrir con ffmpeg.
@@ -71,3 +71,16 @@ def iter_audio_files(
         and not any(_is_relative_to(path.resolve(), directory) for directory in excluded)
     ]
     return sorted(files)
+
+
+def default_output_dir(inputs: Sequence[Path | str]) -> Path:
+    """Carpeta de salida por defecto para una o varias entradas.
+
+    Se toma la primera entrada: si es una carpeta, ``<carpeta>/opus``; si es un
+    archivo, ``<carpeta del archivo>/opus``.
+    """
+    if not inputs:
+        raise ValueError("Hace falta al menos una entrada para calcular la salida")
+    first = Path(inputs[0]).expanduser()
+    base = first if first.is_dir() else first.parent
+    return base / "opus"

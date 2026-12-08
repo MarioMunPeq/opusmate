@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from opusmate.core.pipeline import ConversionOptions, JobStatus, build_jobs
+from opusmate.core.convert import ConversionResult
+from opusmate.core.pipeline import (
+    ConversionJob,
+    ConversionOptions,
+    JobStatus,
+    build_jobs,
+    run_jobs,
+)
 
 
 def _touch(path: Path) -> None:
@@ -77,3 +84,64 @@ def test_destinos_duplicados_se_desambiguan(tmp_path: Path, monkeypatch) -> None
     assert len(destinations) == len(set(destinations)) == 2
     assert fixed_destination in destinations
     assert tmp_path / "out" / "mismo (b).opus" in destinations
+
+
+def test_planifica_varias_entradas(tmp_path: Path) -> None:
+    root_a = tmp_path / "a"
+    root_b = tmp_path / "b"
+    _touch(root_a / "uno.mp3")
+    _touch(root_b / "dos.flac")
+
+    options = ConversionOptions(
+        input_path=root_a,
+        output_dir=tmp_path / "out",
+        bitrate=128,
+    )
+    jobs = build_jobs(options, [root_a, root_b])
+
+    assert {job.source.name for job in jobs} == {"uno.mp3", "dos.flac"}
+    assert len({job.destination for job in jobs}) == 2
+
+
+def test_no_duplica_una_entrada_repetida(tmp_path: Path) -> None:
+    root = tmp_path / "musica"
+    audio = root / "tema.mp3"
+    _touch(audio)
+
+    options = ConversionOptions(input_path=root, output_dir=tmp_path / "out", bitrate=128)
+    jobs = build_jobs(options, [root, audio, audio])
+
+    assert len(jobs) == 1
+
+
+def test_cancelacion_marca_los_pendientes(tmp_path: Path) -> None:
+    job = ConversionJob(source=tmp_path / "a.mp3", destination=tmp_path / "out" / "a.opus")
+    options = ConversionOptions(
+        input_path=tmp_path,
+        output_dir=tmp_path / "out",
+        bitrate=128,
+        workers=1,
+    )
+
+    run_jobs([job], options, should_cancel=lambda: True)
+
+    assert job.status is JobStatus.CANCELLED
+
+
+def test_cancelacion_de_ffmpeg_se_propaga(tmp_path: Path, monkeypatch) -> None:
+    job = ConversionJob(source=tmp_path / "a.mp3", destination=tmp_path / "out" / "a.opus")
+    options = ConversionOptions(
+        input_path=tmp_path,
+        output_dir=tmp_path / "out",
+        bitrate=128,
+        workers=1,
+    )
+    monkeypatch.setattr(
+        "opusmate.core.pipeline.convert_file",
+        lambda *_args, **_kwargs: ConversionResult(False, error="cancelado", cancelled=True),
+    )
+
+    run_jobs([job], options)
+
+    assert job.status is JobStatus.CANCELLED
+    assert job.error == "cancelado"

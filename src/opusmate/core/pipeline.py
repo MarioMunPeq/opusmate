@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections.abc import Callable, Sequence
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -24,6 +24,7 @@ class JobStatus(str, Enum):
     SKIPPED = "skipped"
     FAILED = "failed"
     DRY_RUN = "dry-run"
+    CANCELLED = "cancelled"
 
 
 @dataclass
@@ -66,65 +67,94 @@ def default_workers() -> int:
     return max(1, min(4, os.cpu_count() or 1))
 
 
-def build_jobs(options: ConversionOptions) -> list[ConversionJob]:
-    """Busca archivos de audio y calcula su destino."""
-    root = options.input_path
-    input_root = root if root.is_dir() else root.parent
-    exclude: list[Path] = []
-    if root.is_dir():
-        resolved_root = root.resolve()
-        resolved_output = options.output_dir.resolve()
-        try:
-            resolved_output.relative_to(resolved_root)
-        except ValueError:
-            pass  # la salida está fuera de la entrada
-        else:
-            if resolved_output != resolved_root:
-                exclude.append(options.output_dir)
+def _excluded_output_dirs(root: Path, output_dir: Path) -> list[Path]:
+    """Carpetas de salida que hay que dejar fuera del recorrido de entrada."""
+    if not root.is_dir():
+        return []
+    resolved_root = root.resolve()
+    resolved_output = output_dir.resolve()
+    try:
+        resolved_output.relative_to(resolved_root)
+    except ValueError:
+        return []  # la salida está fuera de la entrada
+    if resolved_output == resolved_root:
+        return []  # se escribe en la misma carpeta; los .opus no son entrada
+    return [output_dir]
 
-    files = iter_audio_files(root, recursive=options.recursive, exclude_dirs=exclude)
+
+def build_jobs(
+    options: ConversionOptions,
+    inputs: Sequence[Path | str] | None = None,
+) -> list[ConversionJob]:
+    """Busca archivos de audio y calcula su destino.
+
+    ``inputs`` permite planificar varias carpetas o archivos en un solo lote
+    (lo usa la GUI al arrastrar varios elementos). Si se omite, se usa
+    ``options.input_path``.
+    """
+    roots = [Path(item).expanduser() for item in (inputs or [options.input_path])]
+    # Procesa primero las carpetas para que las rutas relativas sean estables
+    # aunque también se haya soltado un archivo suelto dentro de una de ellas.
+    roots.sort(key=lambda path: 0 if path.is_dir() else 1)
     jobs: list[ConversionJob] = []
     used_destinations: set[str] = set()
-    for source in files:
-        destination = build_destination(
-            source,
-            input_root,
-            options.output_dir,
-            template=options.template,
-            rules=options.rules,
-        )
+    seen_sources: set[str] = set()
 
-        # Dos archivos con el mismo artista/título en la misma carpeta no deben
-        # pisarse. Añadimos el nombre original para desambiguar.
-        destination_key = os.path.normcase(str(destination))
-        if destination_key in used_destinations:
-            counter = 1
-            candidate = destination
-            while destination_key in used_destinations:
-                suffix = f" ({source.stem})" if counter == 1 else f" ({source.stem} {counter})"
-                candidate = destination.with_name(f"{destination.stem}{suffix}{destination.suffix}")
-                destination_key = os.path.normcase(str(candidate))
-                counter += 1
-            destination = candidate
-        used_destinations.add(destination_key)
+    for root in roots:
+        input_root = root if root.is_dir() else root.parent
+        exclude = _excluded_output_dirs(root, options.output_dir)
+        for source in iter_audio_files(root, recursive=options.recursive, exclude_dirs=exclude):
+            source_key = os.path.normcase(str(source.resolve()))
+            if source_key in seen_sources:
+                continue
+            seen_sources.add(source_key)
 
-        status = JobStatus.PENDING
-        if destination.exists() and not options.overwrite:
-            status = JobStatus.SKIPPED
-        jobs.append(ConversionJob(source=source, destination=destination, status=status))
+            destination = build_destination(
+                source,
+                input_root,
+                options.output_dir,
+                template=options.template,
+                rules=options.rules,
+            )
+
+            # Dos archivos con el mismo artista/título en la misma carpeta no
+            # deben pisarse. Añadimos el nombre original para desambiguar.
+            destination_key = os.path.normcase(str(destination))
+            if destination_key in used_destinations:
+                counter = 1
+                candidate = destination
+                while destination_key in used_destinations:
+                    suffix = f" ({source.stem})" if counter == 1 else f" ({source.stem} {counter})"
+                    candidate = destination.with_name(
+                        f"{destination.stem}{suffix}{destination.suffix}"
+                    )
+                    destination_key = os.path.normcase(str(candidate))
+                    counter += 1
+                destination = candidate
+            used_destinations.add(destination_key)
+
+            status = JobStatus.PENDING
+            if destination.exists() and not options.overwrite:
+                status = JobStatus.SKIPPED
+            jobs.append(ConversionJob(source=source, destination=destination, status=status))
     return jobs
 
 
-def _process_job(job: ConversionJob, options: ConversionOptions) -> ConversionJob:
+def _process_job(
+    job: ConversionJob,
+    options: ConversionOptions,
+    should_cancel: Callable[[], bool] | None = None,
+) -> ConversionJob:
     try:
         result: ConversionResult = convert_file(
             job.source,
             job.destination,
             options.bitrate,
             ffmpeg=options.ffmpeg,
+            should_cancel=should_cancel,
         )
         if not result.success:
-            job.status = JobStatus.FAILED
+            job.status = JobStatus.CANCELLED if result.cancelled else JobStatus.FAILED
             job.error = result.error
             return job
 
@@ -154,9 +184,16 @@ def run_jobs(
     options: ConversionOptions,
     *,
     on_progress: ProgressCallback | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> list[ConversionJob]:
-    """Ejecuta los trabajos pendientes, en paralelo si ``workers`` > 1."""
+    """Ejecuta los trabajos pendientes, en paralelo si ``workers`` > 1.
+
+    ``should_cancel`` se consulta antes de lanzar cada archivo y, durante la
+    conversión, permite cancelar el ffmpeg en curso. Los trabajos que aún no
+    hayan empezado quedan como ``JobStatus.CANCELLED``.
+    """
     callback = on_progress or (lambda _job: None)
+    cancelled = should_cancel or (lambda: False)
 
     for job in jobs:
         if job.status is JobStatus.SKIPPED:
@@ -172,15 +209,35 @@ def run_jobs(
     workers = max(1, options.workers)
     if workers == 1:
         for job in pending:
-            _process_job(job, options)
+            if cancelled():
+                job.status = JobStatus.CANCELLED
+                callback(job)
+                continue
+            _process_job(job, options, cancelled)
             callback(job)
         return jobs
 
+    remaining = list(pending)
     with ThreadPoolExecutor(max_workers=workers) as executor:
-        futures = {executor.submit(_process_job, job, options): job for job in pending}
-        for future in as_completed(futures):
-            job = future.result()
-            callback(job)
+        futures: dict[Future[ConversionJob], ConversionJob] = {}
+        while remaining or futures:
+            if cancelled() and remaining:
+                for job in remaining:
+                    job.status = JobStatus.CANCELLED
+                    callback(job)
+                remaining.clear()
+
+            while remaining and len(futures) < workers and not cancelled():
+                job = remaining.pop(0)
+                futures[executor.submit(_process_job, job, options, cancelled)] = job
+
+            if not futures:
+                break
+
+            done, _ = wait(futures, return_when=FIRST_COMPLETED)
+            for future in done:
+                futures.pop(future)
+                callback(future.result())
     return jobs
 
 
@@ -188,7 +245,9 @@ def run_pipeline(
     options: ConversionOptions,
     *,
     on_progress: ProgressCallback | None = None,
+    should_cancel: Callable[[], bool] | None = None,
+    inputs: Sequence[Path | str] | None = None,
 ) -> list[ConversionJob]:
     """Atajo: planifica y ejecuta el lote completo."""
-    jobs = build_jobs(options)
-    return run_jobs(jobs, options, on_progress=on_progress)
+    jobs = build_jobs(options, inputs)
+    return run_jobs(jobs, options, on_progress=on_progress, should_cancel=should_cancel)

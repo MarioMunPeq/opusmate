@@ -37,6 +37,11 @@ htmlcov/
 Thumbs.db
 desktop.ini
 
+# Binarios descargados para compilar el .exe (no se suben al repo)
+vendor/
+build/vendor/
+*.spec
+
 # Variables de entorno
 .env
 .env.*

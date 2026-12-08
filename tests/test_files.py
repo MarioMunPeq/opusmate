@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from opusmate.core.files import AUDIO_EXTENSIONS, SUPPORTED_EXTENSIONS, iter_audio_files
+import pytest
+
+from opusmate.core.files import (
+    AUDIO_EXTENSIONS,
+    SUPPORTED_EXTENSIONS,
+    default_output_dir,
+    iter_audio_files,
+)
 
 
 def _touch(path: Path) -> None:
@@ -59,3 +66,22 @@ def test_opus_se_incluye_solo_si_se_pide(tmp_path: Path) -> None:
         "fuente.mp3",
         "salida.opus",
     ]
+
+
+def test_salida_por_defecto_para_carpeta(tmp_path: Path) -> None:
+    folder = tmp_path / "musica"
+    folder.mkdir()
+
+    assert default_output_dir([folder]) == folder / "opus"
+
+
+def test_salida_por_defecto_para_archivo(tmp_path: Path) -> None:
+    audio = tmp_path / "tema.mp3"
+    _touch(audio)
+
+    assert default_output_dir([audio]) == tmp_path / "opus"
+
+
+def test_salida_por_defecto_sin_entradas() -> None:
+    with pytest.raises(ValueError):
+        default_output_dir([])

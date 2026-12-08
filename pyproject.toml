@@ -38,6 +38,16 @@ dependencies = [
 [project.optional-dependencies]
 # Pillow solo se usa para rellenar ancho/alto de la carátula incrustada.
 covers = ["pillow>=10"]
+gui = [
+    "customtkinter>=5.2",
+    "tkinterdnd2>=0.4",
+]
+build = [
+    "customtkinter>=5.2",
+    "tkinterdnd2>=0.4",
+    "pillow>=10",
+    "pyinstaller>=6.10",
+]
 dev = [
     "pytest>=8",
     "ruff>=0.6",
@@ -45,6 +55,7 @@ dev = [
 
 [project.scripts]
 opusmate = "opusmate.cli:main"
+opusmate-gui = "opusmate.gui:main"
 
 [project.urls]
 Homepage = "https://github.com/tu-usuario/opusmate"
@@ -60,6 +71,8 @@ include = [
     "/README.md",
     "/LICENSE",
     "/rules.example.toml",
+    "/build_exe.py",
+    "/build_exe.ps1",
 ]
 
 [tool.pytest.ini_options]
