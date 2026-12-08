@@ -1,0 +1,28 @@
+# Reglas de limpieza de tags para opusmate.
+#
+# Uso:
+#   opusmate clean "D:\Musica\Opus" --rules rules.example.toml
+#   opusmate convert "D:\Musica" --rules rules.example.toml
+#
+# Las expresiones regulares se aplican sin distinguir mayúsculas/minúsculas.
+
+patterns = [
+  'https?://\S*spotdown\S*',
+  '\[?\s*spotdownloader\.com\s*\]?',
+  '_?spotdown\.org',
+  '\[?\s*y2mate[^\]\s]*\]?',
+]
+
+# Si tras limpiar uno de estos campos queda vacío, se elimina.
+free_fields = [
+  "comment",
+  "comments",
+  "description",
+  "url",
+  "website",
+  "www",
+  "purl",
+]
+
+# Caracteres que se recortan de los extremos del texto limpio.
+trim_chars = " ._-"
