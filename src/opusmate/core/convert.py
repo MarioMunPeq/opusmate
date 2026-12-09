@@ -139,6 +139,15 @@ def _run_ffmpeg(
                 return None, "cancelado", True
 
 
+def run_ffmpeg(
+    command: list[str],
+    *,
+    should_cancel: Callable[[], bool] | None = None,
+) -> tuple[int | None, str, bool]:
+    """Versión pública de :func:`_run_ffmpeg` para otros módulos del núcleo."""
+    return _run_ffmpeg(command, should_cancel=should_cancel)
+
+
 def convert_file(
     source: Path,
     destination: Path,

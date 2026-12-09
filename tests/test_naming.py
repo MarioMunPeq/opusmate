@@ -10,8 +10,11 @@ from opusmate.core.naming import (
     DEFAULT_TEMPLATE,
     MAX_NAME_LENGTH,
     build_destination,
+    featuring_artists,
+    primary_artist,
     render_filename,
     sanitize_filename,
+    split_artist_names,
 )
 from opusmate.core.tags import TrackMetadata
 
@@ -74,3 +77,47 @@ def test_destino_conserva_subcarpetas(tmp_path: Path) -> None:
     destination = build_destination(source, root, tmp_path / "out")
 
     assert destination == tmp_path / "out" / "Artista" / "Album" / "Tema.opus"
+
+
+def test_numero_de_pista_con_formato() -> None:
+    metadata = TrackMetadata(artist="A", title="T", track="3")
+    template = "{track:02} - {title}"
+
+    result = render_filename(template, metadata, Path("x.mp3"))
+
+    assert result == "03 - T"
+
+
+def test_numero_de_pista_acepta_formato_d() -> None:
+    metadata = TrackMetadata(track="7")
+    result = render_filename("{track:02d}", metadata, Path("x.mp3"))
+
+    assert result == "07"
+
+
+def test_artista_principal_y_colaboraciones() -> None:
+    assert split_artist_names("A feat. B, C") == ["A", "B", "C"]
+    assert primary_artist("A feat. B") == "A"
+    assert featuring_artists("A feat. B, C") == "B, C"
+
+
+def test_campos_de_colaboracion_en_plantilla() -> None:
+    metadata = TrackMetadata(artist="A feat. B", title="T")
+
+    result = render_filename("{primary_artist} - {title} (con {featuring})", metadata, Path("x"))
+
+    assert result == "A - T (con B)"
+
+
+def test_nombres_reservados_de_windows_se_escapan() -> None:
+    assert sanitize_filename("CON") == "_CON"
+    assert sanitize_filename("nul.txt") == "_nul.txt"
+    assert sanitize_filename("COM1") == "_COM1"
+
+
+def test_sanitize_quita_puntos_y_espacios_finales() -> None:
+    assert sanitize_filename("Tema... ") == "Tema"
+
+
+def test_sanitize_quita_caracteres_invalidos_de_windows() -> None:
+    assert sanitize_filename('a<b>c|d*e?f"g') == "abcdefg"

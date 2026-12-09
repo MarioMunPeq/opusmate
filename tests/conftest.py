@@ -41,6 +41,7 @@ def isolate_user_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Evita que los tests lean o escriban configuración/copias reales."""
     monkeypatch.setenv("OPUSMATE_CONFIG", str(tmp_path / "config" / "config.toml"))
     monkeypatch.setenv("OPUSMATE_BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setenv("OPUSMATE_LIBRARY", str(tmp_path / "library" / "library.sqlite3"))
 
 
 @pytest.fixture

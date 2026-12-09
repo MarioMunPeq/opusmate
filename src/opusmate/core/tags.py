@@ -291,6 +291,10 @@ class TrackMetadata:
     title: str = ""
     album: str = ""
     track: str = ""
+    albumartist: str = ""
+    disc: str = ""
+    year: str = ""
+    genre: str = ""
 
 
 def _first_value(audio: Any, key: str) -> str:
@@ -316,4 +320,8 @@ def read_metadata(path: Path) -> TrackMetadata:
         title=_first_value(audio, "title"),
         album=_first_value(audio, "album"),
         track=_first_value(audio, "tracknumber"),
+        albumartist=_first_value(audio, "albumartist"),
+        disc=_first_value(audio, "discnumber"),
+        year=_first_value(audio, "date"),
+        genre=_first_value(audio, "genre"),
     )

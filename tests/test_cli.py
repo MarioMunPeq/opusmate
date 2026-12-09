@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from opusmate import __version__
@@ -39,6 +41,9 @@ def test_help_lista_los_comandos() -> None:
         "config",
         "backups",
         "restore",
+        "compare",
+        "split",
+        "library",
         "gui",
     ):
         assert command in result.stdout
@@ -289,3 +294,70 @@ def test_covers_missing_detecta_los_que_no_tienen(
     assert result.exit_code == 0
     assert "Sin carátula" in result.stdout
     assert "1 de 2" in result.stdout
+
+
+def test_compare_archivos_sin_calidad(mp3_factory: Callable[..., Path], tmp_path: Path) -> None:
+    original = mp3_factory(name="a.mp3", directory=tmp_path / "orig")
+    converted = tmp_path / "a.opus"
+    converted.write_bytes(b"x" * 200)
+
+    result = runner.invoke(app, ["compare", str(original), str(converted), "--no-quality"])
+
+    assert result.exit_code == 0
+    assert "Comparación" in result.stdout
+    assert "Reducción" in result.stdout
+
+
+def test_compare_bibliotecas(mp3_factory: Callable[..., Path], tmp_path: Path) -> None:
+    original_root = tmp_path / "orig"
+    converted_root = tmp_path / "conv"
+    mp3_factory(name="a.mp3", directory=original_root, artist=None, title=None)
+    converted_root.mkdir()
+    (converted_root / "a.mp3").write_bytes(b"x" * 100)
+
+    result = runner.invoke(
+        app,
+        ["compare", str(original_root), str(converted_root), "--no-quality"],
+    )
+
+    assert result.exit_code == 0
+    assert "Ahorro de la biblioteca" in result.stdout
+
+
+def test_library_scan_list_y_stats(mp3_factory: Callable[..., Path], tmp_path: Path) -> None:
+    root = tmp_path / "music"
+    mp3_factory(name="tema.mp3", directory=root, artist="Artista", title="Tema")
+    db = tmp_path / "lib.sqlite3"
+    listing = tmp_path / "listado.json"
+
+    scanned = runner.invoke(app, ["library", "scan", str(root), "--db", str(db)])
+    listed = runner.invoke(app, ["library", "list", "--db", str(db), "--report", str(listing)])
+    stats = runner.invoke(app, ["library", "stats", "--db", str(db)])
+
+    assert scanned.exit_code == 0
+    assert "Nuevos" in scanned.stdout
+    assert listed.exit_code == 0
+    rows = json.loads(listing.read_text(encoding="utf-8"))
+    assert rows[0]["path"].endswith("tema.mp3")
+    assert rows[0]["artist"] == "Artista"
+    assert stats.exit_code == 0
+    assert "Archivos" in stats.stdout
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg no está disponible")
+def test_split_dry_run_desde_la_cli(wav_factory: Callable[..., Path], tmp_path: Path) -> None:
+    wav_factory("album.wav", seconds=2)
+    cue = tmp_path / "album.cue"
+    cue.write_text(
+        'PERFORMER "Artista"\nTITLE "Album"\nFILE "album.wav" WAVE\n'
+        '  TRACK 01 AUDIO\n    TITLE "Uno"\n    INDEX 01 00:00:00\n'
+        '  TRACK 02 AUDIO\n    TITLE "Dos"\n    INDEX 01 00:01:00\n',
+        encoding="utf-8",
+    )
+    output = tmp_path / "out"
+
+    result = runner.invoke(app, ["split", str(cue), "--output", str(output), "--dry-run"])
+
+    assert result.exit_code == 0
+    assert "simulada" in result.stdout
+    assert not output.exists()

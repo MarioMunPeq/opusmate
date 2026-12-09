@@ -1,21 +1,38 @@
 # opusmate
 
 Convierte tu música a **Opus, MP3, AAC o FLAC** con `ffmpeg`, limpia las
-marcas que dejan webs como spotdown o y2mate con `mutagen` y normaliza el
-volumen con `rsgain` (ReplayGain). Los originales no se tocan.
+marcas que dejan webs como spotdown o y2mate con `mutagen`, normaliza el
+volumen con `rsgain`/R128 y mantén una biblioteca SQLite con lo ya convertido.
+Los originales no se tocan.
 
 Nació como un script suelto (`a_opus.py`) y ahora es un paquete instalable con
 una CLI basada en `typer` + `rich` y una interfaz gráfica opcional
 (`customtkinter`). Toda la lógica vive en `opusmate.core`, sin depender de la
 terminal, para poder reutilizarla desde la GUI, un servidor o un script.
 
+[Descargar la última versión](https://github.com/MarioMunPeq/opusmate/releases)
+· [Informar de un problema](https://github.com/MarioMunPeq/opusmate/issues)
+
 ## Características
 
 - Conversión de `mp3`, `m4a`, `flac`, `wav`, `ogg`, `wma` y `aac` a **Opus,
   MP3, AAC o FLAC**.
 - Conversión **en paralelo** (`--jobs`).
-- Presets numéricos (`64`, `96`, `128`, `160`, `192`, `256` kbps) o bitrate
-  manual con `--kbps` / preset `personalizado`.
+- Presets numéricos (`64`, `96`, `128`, `160`, `192`, `256` kbps), bitrate
+  manual con `--kbps` / preset `personalizado` o **`auto`** según el original.
+- **Bitrate inteligente**: nunca supera el del archivo de entrada; si pides más,
+  se limita y se muestra un aviso.
+- **Detección de falsos sin pérdida**: analiza el espectro de FLAC/WAV para
+  avisar si en realidad provienen de un MP3/AAC.
+- **Comparación** original/convertido: tamaño, reducción, bitrate, diferencia
+  de loudness y similitud espectral, base para escuchar A/B y ahorro total de
+  una biblioteca.
+- **División de álbumes** con `.cue` + imagen única (FLAC/WAV/APE/AIFF) directa a
+  pistas Opus, con tags y carátula, sin duplicar la imagen en disco.
+- **Biblioteca SQLite** incremental (`library scan|list|stats`) que recuerda
+  tags, hash, duración y conversiones para saltar trabajo ya hecho.
+- Normalización **R128** en Opus, guardando la ganancia Q7.8 en `OpusHead`,
+  y ReplayGain con rsgain para el resto de formatos.
 - **Búsqueda recursiva** conservando la estructura de subcarpetas en la salida.
 - Limpieza de tags configurable mediante un archivo **TOML**; las reglas de
   spotdown/y2mate vienen incluidas por defecto.
@@ -48,9 +65,10 @@ terminal, para poder reutilizarla desde la GUI, un servidor o un script.
 
 - Python 3.10 o superior.
 - [`ffmpeg`](https://ffmpeg.org/) en el `PATH` (incluye `ffprobe`).
-- [`rsgain`](https://github.com/complexlogic/rsgain/releases) para normalizar el
-  volumen. Si no está, la conversión funciona igual, pero avisa de que no se
-  normalizó.
+- [`rsgain`](https://github.com/complexlogic/rsgain/releases) para normalizar
+  con ReplayGain los formatos que no sean Opus. Los Opus se normalizan con R128
+  usando solo `ffmpeg`. Si falta rsgain, la conversión y el R128 funcionan igual,
+  pero se avisa de que no se normalizó el resto.
 
 En Windows:
 
@@ -67,7 +85,7 @@ ya incluye ffmpeg y rsgain.
 Desde el repositorio:
 
 ```powershell
-git clone https://github.com/tu-usuario/opusmate.git
+git clone https://github.com/MarioMunPeq/opusmate.git
 cd opusmate
 python -m venv .venv
 .venv\Scripts\Activate.ps1
@@ -85,6 +103,15 @@ las carátulas incrustadas (sin él, la carátula se copia igualmente):
 
 ```powershell
 pip install ".[covers]"
+```
+
+Para enviar duplicados a la papelera instala el extra `duplicates`. La búsqueda
+por huella acústica requiere además el ejecutable `fpcalc` de Chromaprint en el
+`PATH`; opusmate lo comprueba al solicitar esa opción y muestra cómo instalarlo
+si no está disponible.
+
+```powershell
+pip install ".[duplicates]"
 ```
 
 Para usar la interfaz gráfica, instala el extra `gui`:
@@ -120,15 +147,23 @@ opusmate gui
 opusmate-gui
 ```
 
-Arrastra una carpeta o varios archivos de audio a la ventana. Por defecto la
-salida es `opus` dentro de la carpeta de entrada (puedes cambiarla), el preset
-es `Móvil` y se activan la normalización y la limpieza de tags.
+La barra lateral contiene **Convertir, Comparar, Biblioteca, Marcas de agua,
+Metadatos, Carátulas, Duplicados y Ajustes**. Arrastra archivos o carpetas a
+cualquier sección; las herramientas muestran primero un análisis y una vista
+previa, y solicitan confirmación antes de aplicar cambios. Los cambios de tags,
+carátulas, nombres y movimientos de duplicados se pueden deshacer desde
+**Deshacer último cambio**.
 
-Pulsa **Convertir**: la conversión corre en un hilo aparte, así que la ventana
-no se congela, y el log muestra cada archivo. **Cancelar** detiene las
-conversiones en curso y descarta las que aún no habían empezado. Al terminar
-verás el resumen (convertidas, saltadas y fallidas) y podrás abrir la carpeta
-con **Abrir carpeta**.
+En **Convertir**, elige calidad (64–256 kbps, automático o personalizado),
+formato, salida y objetivo LUFS. La tarea corre en segundo plano, muestra
+progreso y se puede cancelar. **Comparar** presenta tamaño, reducción,
+loudness y espectro; prepara dos fragmentos del mismo punto para alternar A/B.
+**Biblioteca** permite buscar, filtrar, ordenar y seleccionar varias filas.
+Los ajustes de calidad, carpeta, reglas y tema se guardan desde **Ajustes**.
+
+![Placeholder de captura de la interfaz gráfica](docs/opusmate-gui-placeholder.svg)
+
+> **GIF de demostración:** pendiente de grabar para una próxima publicación.
 
 ### Convertir
 
@@ -158,6 +193,15 @@ opusmate convert album --target-lufs -16 --report conversion.json
 
 # Plantilla de nombre personalizada
 opusmate convert album --template "{track}. {artist} - {title}"
+
+# Bitrate automático según el original (nunca lo supera)
+opusmate convert "D:\Musica" --preset auto
+
+# Analizar el espectro de FLAC/WAV para detectar falsos sin pérdida
+opusmate convert "D:\Musica" --check-lossless
+
+# No usar la biblioteca SQLite para saltar conversiones ya registradas
+opusmate convert "D:\Musica" --no-library
 ```
 
 Por defecto la salida es `<entrada>/opus` (si la entrada es un archivo, se usa
@@ -170,6 +214,21 @@ D:\Musica\Artista\Album\01 - Tema.flac
 ```
 
 Los archivos existentes se saltan salvo que uses `--overwrite`.
+
+Con `--preset auto` se elige el bitrate según cada archivo: un MP3 de 320 kbps
+usa `256`, uno de 150 usa `128`, y un FLAC/WAV usa el valor de la configuración
+(128 por defecto). En cualquier modo, si pides un bitrate mayor que el del
+original, se limita a ese valor y se avisa en el resumen. FLAC ignora el
+bitrate por ser sin pérdida.
+
+`--check-lossless` (activo por defecto) decodifica una muestra de los FLAC/WAV
+y analiza su espectro; si casi no hay energía por encima de 16 kHz, avisa de que
+el archivo probablemente se creó a partir de un MP3/AAC.
+
+La conversión se registra en una base SQLite (`%LOCALAPPDATA%\opusmate\library.sqlite3`
+o `OPUSMATE_LIBRARY`), de modo que las siguientes ejecuciones saben qué origen
+ya generó qué destino. Usa `--no-library` para desactivarla o `--library-path`
+para indicar otra base.
 
 ### Limpiar tags
 
@@ -186,13 +245,20 @@ opusmate clean "D:\Musica\Opus" --rules rules.toml --dry-run
 ```powershell
 opusmate normalize "D:\Musica\Opus"
 
-# Indicar dónde está rsgain
+# Indicar dónde está rsgain (solo para formatos que no sean Opus)
 opusmate normalize "D:\Musica\Opus" --rsgain "C:\Tools\rsgain\rsgain.exe"
+
+# Objetivos recomendados: -23 (EBU R128), -18 (por defecto) o -16 (móvil)
+opusmate normalize "D:\Musica\Opus" --target-lufs -16
 ```
 
-Se usa el modo pista (sin álbum) y se saltan los archivos que ya tengan
-ReplayGain. Si la entrada es una carpeta, se usa el modo `easy` de rsgain
-(recursivo y con 4 hilos); si son archivos concretos, el modo `custom`.
+Los archivos **Opus se normalizan con R128**: se mide el volumen integrado con
+`ffmpeg ebur128` y se suma la ganancia Q7.8 (`round(dB × 256)`) al campo
+`output gain` de `OpusHead`. Se conserva el tamaño de la página Ogg y se
+recalcula su CRC. El resto de formatos (MP3, FLAC, AAC…) se normalizan con
+**rsgain** en modo pista, saltando los que ya tengan ReplayGain.
+Una carpeta solo con formatos no Opus usa el modo `easy` de rsgain (recursivo y
+con 4 hilos); una carpeta mixta procesa los Opus con R128 y el resto con rsgain.
 
 ### Escanear y detectar corrupción
 
@@ -320,6 +386,97 @@ opusmate playlist "D:\Biblioteca\Artista\Álbum"
 opusmate playlist "D:\Biblioteca" -o biblioteca.m3u --extended
 ```
 
+### Comparar original y convertido
+
+```powershell
+# Comparar un archivo: tamaño, bitrate, loudness y calidad espectral
+opusmate compare "D:\Musica\Album\tema.flac" "D:\Musica\opus\Album\tema.opus"
+
+# Sin métricas de calidad (solo tamaño/bitrate, no necesita ffmpeg)
+opusmate compare original.flac convertido.opus --no-quality
+
+# Preparar el mismo fragmento de ambos para escuchar A/B
+opusmate compare original.flac convertido.opus --position 45 --ab-duration 10 --ab-dir ab\
+
+# Ahorro total de una biblioteca (empareja por artista/título o nombre)
+opusmate compare "D:\Musica" "D:\Musica\opus" --no-quality --report ahorro.json
+```
+
+`compare` muestra tamaño antes/después, bytes y porcentaje de reducción,
+bitrate, diferencia de loudness (LU) y una estimación objetiva de calidad
+basada en la similitud del espectro y la diferencia media en dB. Es una
+alternativa práctica a ViSQOL/PEAQ (que no se empaquetan) usando solo `ffmpeg`:
+sirve para detectar conversiones claramente destructivas, no como certificación
+perceptual. La opción `--ab-dir` extrae dos WAV con el **mismo punto de inicio y
+duración** para que la GUI pueda alternar entre original y convertido sin
+desfase.
+
+### Dividir un álbum desde `.cue`
+
+```powershell
+# .cue + imagen única (FLAC, WAV, APE o AIFF) a pistas Opus
+opusmate split "D:\Musica\Album\album.cue"
+
+# Elegir imagen, carpeta y calidad
+opusmate split album.cue --image album.flac -o "D:\Musica\Album\Pistas" --preset 160
+
+# Ver las pistas y destinos sin cortar nada
+opusmate split album.cue --dry-run
+```
+
+Cada pista se corta **directamente a Opus** con `ffmpeg` (sin WAV intermedios ni
+copiar la imagen completa), conservando `INDEX 01` para el inicio y calculando
+la duración con el inicio de la pista siguiente. Se aplican los tags del CUE
+(título, intérprete, álbum, género, año, pista) y se incrusta la carátula
+incrustada en la imagen o un `cover.jpg`/`folder.jpg` de la carpeta. Los títulos
+repetidos se desambiguan con `(2)`, `(3)`… y las pistas ya existentes se saltan
+salvo `--overwrite`.
+
+### Biblioteca SQLite
+
+```powershell
+# Escanear solo archivos nuevos o modificados (tamaño + fecha)
+opusmate library scan "D:\Musica"
+
+# Listar con filtros y buscar en tags o rutas
+opusmate library list --status converted --search "Artista"
+opusmate library list --limit 50 --report biblioteca.json
+
+# Totales, estados y ahorro de las conversiones registradas
+opusmate library stats
+```
+
+La base guarda ruta, tamaño, fecha, SHA-256, duración, bitrate, si es sin
+pérdida, formato, tags principales, estado (`pending`, `converted`, `failed`) y
+la ruta convertida. El escaneo incremental omite los archivos cuyo tamaño y
+`mtime` no han cambiado. `convert` registra cada conversión y puede saltarse
+las ya hechas. La ruta por defecto es `%LOCALAPPDATA%\opusmate\library.sqlite3`
+(configurable con `OPUSMATE_LIBRARY` o `--db`).
+
+## Rendimiento
+
+Se perfiló con `cProfile` un escaneo y conversión a Opus de archivos WAV
+sintéticos usando el `ffmpeg` local. En el perfil de 12 pistas (0,543 s), la
+ejecución y comunicación con procesos `ffmpeg` ocupó 0,367 s; el escaneo SQLite,
+0,093 s. La biblioteca ahora reutiliza tags y bitrate ya escaneados cuando
+tamaño y fecha de modificación coinciden, y actualiza el estado de conversión
+sin volver a analizar el audio.
+
+Medición antes/después, mismo equipo, 40 WAV mono (22,05 kHz, 3 s), salida Opus
+96 kbps y escaneo SQLite incluido:
+
+| Trabajadores | Antes | Después | Cambio |
+|---:|---:|---:|---:|
+| 1 | 1,691 s | 1,626 s | −3,8 % |
+| 4 | 0,529 s | 0,496 s | −6,2 % |
+
+Las cifras son orientativas y la mejora de caché es modesta; el coste dominante
+sigue siendo `ffmpeg`. El `ThreadPoolExecutor` coordina conversiones que ya se
+ejecutan en procesos externos, y en esta prueba cuatro trabajadores redujeron
+el tiempo total alrededor de 3,3 veces frente a uno. No se añadió Rust/PyO3:
+no aceleraría el cuello de botella medido y no justificaría otra dependencia
+ni una ruta de compilación.
+
 ### Informes, copias y configuración
 
 Casi todos los comandos aceptan `--report informe.json` o `--report informe.csv`
@@ -360,11 +517,13 @@ guardan en `%LOCALAPPDATA%\opusmate\backups` (o en `OPUSMATE_BACKUP_DIR`).
 | `160`  | 160 kbps| Equipos decentes, archivos algo más grandes    |
 | `192`  | 192 kbps| Biblioteca de calidad media-alta               |
 | `256`  | 256 kbps| Máxima calidad con pérdida                     |
+| `auto` | variable| Elige según el original, sin superar su bitrate|
 
 Con el preset `personalizado` es obligatorio indicar `--kbps`. No se puede
 combinar un preset numérico con `--kbps`. FLAC es sin pérdida e ignora el
 bitrate. Los nombres históricos `ahorro`, `movil` y `calidad` se aceptan por
-compatibilidad con la interfaz gráfica, pero la CLI muestra solo los numéricos.
+compatibilidad con la interfaz gráfica, pero la CLI muestra solo los numéricos
+más `auto`.
 
 ## Windows: aplicación `.exe`
 
@@ -459,23 +618,33 @@ quedan vacíos, para no perder información.
 
 ## Plantillas de nombre
 
-Campos disponibles en `convert` y `meta rename`:
+Campos disponibles en `convert`, `meta rename` y `split`:
 
-| Campo      | Contenido                          |
-|------------|------------------------------------|
-| `{artist}` | Artista(s), separados por coma     |
-| `{title}`  | Título                             |
-| `{album}`  | Álbum                              |
-| `{track}`  | Número de pista                    |
-| `{original}` | Nombre del archivo original      |
+| Campo             | Contenido                                   |
+|-------------------|---------------------------------------------|
+| `{artist}`        | Artista(s), separados por coma              |
+| `{primary_artist}`| Primer artista cuando hay `feat.`/`ft.`     |
+| `{featuring}`     | Artistas invitados (`feat.`, `ft.`, `with`) |
+| `{albumartist}`   | Artista del álbum                           |
+| `{title}`         | Título                                      |
+| `{album}`         | Álbum                                       |
+| `{track}`         | Número de pista                             |
+| `{disc}`          | Número de disco                             |
+| `{year}`          | Año                                         |
+| `{genre}`         | Género                                      |
+| `{original}`      | Nombre del archivo original                 |
 
-La plantilla por defecto es `{artist} - {title}`. Si no hay título, se usa el
-nombre original quitando un posible prefijo numérico (`01 - Tema` → `Tema`).
-Los caracteres no válidos para un nombre de archivo se sustituyen o eliminan.
+Los números aceptan formato de Python: `{track:02}` o `{track:02d}` producen
+`03`. La plantilla por defecto es `{artist} - {title}`. Si no hay título, se usa
+el nombre original quitando un posible prefijo numérico (`01 - Tema` → `Tema`).
+Los caracteres no válidos para Windows (`< > : " / \ | ? *`), los caracteres de
+control y los puntos/espacios finales se eliminan; los nombres reservados
+(`CON`, `PRN`, `AUX`, `NUL`, `COM1`…`COM9`, `LPT1`…`LPT9`) se escapan con `_`.
 
-`organize` usa una plantilla de ruta con `/`, por defecto
-`{artist}/{album}/{track} - {title}`, y acepta además `{albumartist}`, `{genre}`,
-`{year}` y `{disc}`.
+`{artist}` usa el artista principal cuando hay colaboraciones; el nombre
+completo sigue disponible en `organize` como `{artist_full}` y los invitados en
+`{featuring}`. `organize` usa una plantilla de ruta con `/`, por defecto
+`{artist}/{album}/{track} - {title}`.
 
 ## Estructura del proyecto
 
@@ -484,23 +653,30 @@ src/opusmate/
 ├── cli.py              # CLI con typer + rich
 ├── gui.py              # interfaz gráfica (customtkinter + tkinterdnd2)
 └── core/
+    ├── audio.py        # tamaño, duración, bitrate y detección sin pérdida
     ├── backup.py       # copias de seguridad y restauración
+    ├── bitrate.py      # modo auto y límite al bitrate del original
+    ├── compare.py      # comparación, métricas y fragmentos A/B
     ├── config.py       # configuración persistente en TOML
     ├── convert.py      # ffmpeg y comprobación de herramientas
     ├── covers.py       # extracción, incrustación, borrado y búsqueda online
+    ├── cue.py          # parser CUE y división directa a pistas Opus
     ├── duplicates.py   # agrupación y movimiento de duplicados
     ├── files.py        # búsqueda recursiva de audio y salida por defecto
     ├── formats.py      # Opus, MP3, AAC y FLAC
+    ├── library.py      # biblioteca SQLite incremental
     ├── metadata.py     # edición, normalización y auditoría de tags
     ├── metatags.py     # lectura/escritura de tags entre formatos
     ├── naming.py       # plantillas y nombres seguros
     ├── organize.py     # organización Artista/Álbum
     ├── pipeline.py     # planificación, cancelación y conversión en paralelo
     ├── playlist.py     # listas M3U/M3U8
-    ├── presets.py      # presets numéricos de bitrate
+    ├── presets.py      # presets numéricos de bitrate y modo auto
+    ├── r128.py         # normalización R128 (gain Q7.8 en OpusHead)
     ├── replaygain.py   # rsgain y objetivo LUFS
     ├── report.py       # informes JSON/CSV
     ├── scan.py         # análisis y detección de corrupción
+    ├── spectrum.py     # FFT y detección de falsos sin pérdida
     ├── tags.py         # limpieza de tags compatible con versiones previas
     ├── watermarks.py   # detección de marcas de agua
     └── tools.py        # localización de binarios empaquetados
@@ -522,9 +698,24 @@ ruff check .
 El repositorio incluye GitHub Actions para ejecutar tests en Linux y Windows
 (3.10–3.14) y `ruff` en cada push y pull request.
 
-## Licencia
+## Licencias
 
-MIT. Consulta [LICENSE](LICENSE).
+opusmate se distribuye bajo MIT; consulta [LICENSE](LICENSE). Las dependencias
+incluidas en el ejecutable mantienen sus propias licencias:
+
+- **FFmpeg:** LGPL o GPL según las opciones de compilación y bibliotecas
+  habilitadas. El ejecutable de Windows descarga una compilación de
+  [Gyan.dev](https://www.gyan.dev/ffmpeg/builds/); consulta su licencia,
+  configuración y fuentes correspondientes, y verifica `ffmpeg -L`.
+- **rsgain:** licencia BSD de dos cláusulas; el paquete descargado incluye el
+  aviso y las condiciones en `LICENSE.txt`. Proyecto:
+  [complexlogic/rsgain](https://github.com/complexlogic/rsgain).
+- **Chromaprint (`fpcalc`):** herramienta opcional externa; se distribuye bajo
+  sus propios términos. No se incluye en el `.exe`.
+
+Las licencias de FFmpeg y rsgain no cambian la licencia del código de opusmate.
+Antes de redistribuir un ejecutable compilado, conserva los avisos requeridos y
+cumple las obligaciones de la configuración concreta de FFmpeg que uses.
 
 El antiguo script `a_opus.py` se conserva en la raíz como referencia histórica
 del comportamiento original.

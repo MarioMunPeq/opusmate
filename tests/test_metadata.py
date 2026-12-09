@@ -156,6 +156,32 @@ def test_rename_dry_run_no_toca_archivos(
     assert not path.with_name("Artista - Tema.mp3").exists()
 
 
+def test_rename_dry_run_resuelve_colisiones_en_el_lote(
+    mp3_factory: Callable[..., Path],
+) -> None:
+    first = mp3_factory(name="a.mp3", artist="Artista", title="Tema")
+    second = mp3_factory(name="b.mp3", artist="Artista", title="Tema")
+
+    results = tags_to_filename([first, second], dry_run=True)
+
+    assert results[0].destination == first.with_name("Artista - Tema.mp3")
+    assert results[1].destination == first.with_name("Artista - Tema (2).mp3")
+    assert first.is_file()
+    assert second.is_file()
+
+
+def test_rename_acepta_numero_de_pista_y_artista_principal(
+    mp3_factory: Callable[..., Path],
+) -> None:
+    path = mp3_factory(name="pista.mp3", artist="A feat. B", title="Tema", track="3")
+
+    results = tags_to_filename(
+        [path], template="{track:02} - {primary_artist} - {title}", dry_run=True
+    )
+
+    assert results[0].destination == path.with_name("03 - A - Tema.mp3")
+
+
 def test_rename_con_plantilla_invalida(mp3_factory: Callable[..., Path]) -> None:
     path = mp3_factory(name="pista.mp3")
 

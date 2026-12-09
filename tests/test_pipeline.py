@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from opusmate.core.convert import ConversionResult
 from opusmate.core.formats import FLAC, MP3
+from opusmate.core.library import already_converted, scan_library
 from opusmate.core.pipeline import (
     ConversionJob,
     ConversionOptions,
@@ -13,6 +16,7 @@ from opusmate.core.pipeline import (
     build_jobs,
     run_jobs,
 )
+from opusmate.core.spectrum import SpectrumAnalysis
 
 
 def _touch(path: Path) -> None:
@@ -171,3 +175,149 @@ def test_el_formato_de_salida_cambia_la_extension(tmp_path: Path) -> None:
 
     assert mp3_jobs[0].destination == tmp_path / "mp3" / "tema.mp3"
     assert flac_jobs[0].destination == tmp_path / "flac" / "tema.flac"
+
+
+def _fake_conversion(source: Path, destination: Path, *args, **kwargs) -> ConversionResult:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(b"x" * 100)
+    return ConversionResult(True)
+
+
+def test_modo_auto_elige_bitrate_por_archivo(tmp_path: Path, monkeypatch, mp3_factory) -> None:
+    source = mp3_factory(name="tema.mp3", directory=tmp_path / "music")
+    job = ConversionJob(source=source, destination=tmp_path / "out" / "tema.opus")
+    options = ConversionOptions(
+        input_path=tmp_path,
+        output_dir=tmp_path / "out",
+        bitrate=128,
+        auto_bitrate=True,
+        clean_tags=False,
+        copy_covers=False,
+        workers=1,
+    )
+    monkeypatch.setattr("opusmate.core.pipeline.convert_file", _fake_conversion)
+
+    run_jobs([job], options)
+
+    assert job.status is JobStatus.CONVERTED
+    assert job.bitrate == 128
+
+
+def test_bitrate_superior_avisa_y_se_limita(tmp_path: Path, monkeypatch, mp3_factory) -> None:
+    source = mp3_factory(name="tema.mp3", directory=tmp_path / "music")
+    job = ConversionJob(source=source, destination=tmp_path / "out" / "tema.opus")
+    options = ConversionOptions(
+        input_path=tmp_path,
+        output_dir=tmp_path / "out",
+        bitrate=256,
+        clean_tags=False,
+        copy_covers=False,
+        workers=1,
+    )
+    monkeypatch.setattr("opusmate.core.pipeline.convert_file", _fake_conversion)
+
+    run_jobs([job], options)
+
+    assert job.bitrate == 128
+    assert any("limita" in warning for warning in job.warnings)
+
+
+def test_aviso_de_falso_sin_perdida(tmp_path: Path, monkeypatch, mp3_factory) -> None:
+    source = mp3_factory(name="tema.flac", directory=tmp_path / "music")
+    job = ConversionJob(source=source, destination=tmp_path / "out" / "tema.opus")
+    options = ConversionOptions(
+        input_path=tmp_path,
+        output_dir=tmp_path / "out",
+        bitrate=128,
+        detect_fake_lossless=True,
+        clean_tags=False,
+        copy_covers=False,
+        workers=1,
+    )
+    monkeypatch.setattr("opusmate.core.pipeline.convert_file", _fake_conversion)
+    monkeypatch.setattr(
+        "opusmate.core.pipeline.detect_fake_lossless",
+        lambda *args, **kwargs: SpectrumAnalysis(
+            sample_rate=44100, suspicious=True, reason="corte en 16 kHz"
+        ),
+    )
+
+    run_jobs([job], options)
+
+    assert any("falso sin pérdida" in warning for warning in job.warnings)
+
+
+def test_la_biblioteca_salta_lo_ya_convertido(tmp_path: Path, monkeypatch, mp3_factory) -> None:
+    root = tmp_path / "music"
+    mp3_factory(name="tema.mp3", directory=root)
+    db = tmp_path / "lib.sqlite3"
+    monkeypatch.setattr("opusmate.core.pipeline.already_converted", lambda *args: True)
+
+    options = ConversionOptions(
+        input_path=root,
+        output_dir=tmp_path / "out",
+        bitrate=128,
+        library_path=db,
+    )
+    jobs = build_jobs(options)
+
+    assert jobs[0].status is JobStatus.SKIPPED
+
+
+def test_pipeline_reutiliza_tags_y_bitrate_de_la_biblioteca(
+    tmp_path: Path,
+    monkeypatch,
+    mp3_factory,
+) -> None:
+    root = tmp_path / "music"
+    mp3_factory(name="tema.mp3", directory=root, artist="Artista", title="Tema")
+    db = tmp_path / "lib.sqlite3"
+    scan_library(root, db)
+    monkeypatch.setattr(
+        "opusmate.core.naming._read_metadata", lambda *_: pytest.fail("tags leídos")
+    )
+    monkeypatch.setattr(
+        "opusmate.core.bitrate.probe_audio",
+        lambda *_: pytest.fail("bitrate leído"),
+    )
+    monkeypatch.setattr("opusmate.core.pipeline.convert_file", _fake_conversion)
+
+    options = ConversionOptions(
+        input_path=root,
+        output_dir=tmp_path / "out",
+        bitrate=128,
+        library_path=db,
+        clean_tags=False,
+        copy_covers=False,
+        workers=1,
+    )
+    jobs = build_jobs(options)
+    run_jobs(jobs, options)
+
+    assert jobs[0].destination.name == "Artista - Tema.opus"
+    assert jobs[0].audio_stats is not None
+    assert jobs[0].status is JobStatus.CONVERTED
+
+
+def test_la_conversion_se_registra_en_la_biblioteca(
+    tmp_path: Path, monkeypatch, mp3_factory
+) -> None:
+    source = mp3_factory(name="tema.mp3", directory=tmp_path / "music")
+    destination = tmp_path / "out" / "tema.opus"
+    db = tmp_path / "lib.sqlite3"
+    job = ConversionJob(source=source, destination=destination)
+    options = ConversionOptions(
+        input_path=tmp_path,
+        output_dir=tmp_path / "out",
+        bitrate=128,
+        library_path=db,
+        clean_tags=False,
+        copy_covers=False,
+        workers=1,
+    )
+    monkeypatch.setattr("opusmate.core.pipeline.convert_file", _fake_conversion)
+
+    run_jobs([job], options)
+
+    assert job.status is JobStatus.CONVERTED
+    assert already_converted(source, destination, db) is True

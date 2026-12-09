@@ -38,6 +38,7 @@ dependencies = [
 [project.optional-dependencies]
 # Pillow solo se usa para rellenar ancho/alto de la carátula incrustada.
 covers = ["pillow>=10"]
+duplicates = ["send2trash>=1.8"]
 gui = [
     "customtkinter>=5.2",
     "tkinterdnd2>=0.4",
@@ -58,8 +59,8 @@ opusmate = "opusmate.cli:main"
 opusmate-gui = "opusmate.gui:main"
 
 [project.urls]
-Homepage = "https://github.com/tu-usuario/opusmate"
-Issues = "https://github.com/tu-usuario/opusmate/issues"
+Homepage = "https://github.com/MarioMunPeq/opusmate"
+Issues = "https://github.com/MarioMunPeq/opusmate/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/opusmate"]

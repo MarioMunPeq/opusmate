@@ -34,6 +34,8 @@ CONFIG_KEYS: tuple[str, ...] = (
     "target_lufs",
     "template",
     "output",
+    "rules",
+    "theme",
 )
 
 
@@ -63,6 +65,8 @@ class Config:
     target_lufs: float = DEFAULT_TARGET_LUFS
     template: str = DEFAULT_TEMPLATE
     output: str | None = None
+    rules: str | None = None
+    theme: str = "system"
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -86,6 +90,8 @@ class Config:
             target_lufs=float(values.get("target_lufs", defaults.target_lufs)),
             template=str(values.get("template", defaults.template)),
             output=_optional_str(values.get("output", defaults.output)),
+            rules=_optional_str(values.get("rules", defaults.rules)),
+            theme=str(values.get("theme", defaults.theme)).lower(),
         )
         return validate_config(config)
 
@@ -132,6 +138,8 @@ def validate_config(config: Config) -> Config:
         )
     if not config.template.strip():
         raise ValueError("'template' no puede estar vacío")
+    if config.theme not in {"system", "light", "dark"}:
+        raise ValueError("'theme' debe ser system, light o dark")
     return config
 
 
@@ -203,8 +211,10 @@ def set_config_value(
         "copy_covers",
     }:
         value = _parse_value(name, raw)
-    elif name == "output":
+    elif name in {"output", "rules"}:
         value = _optional_str(raw)
+    elif name == "theme":
+        value = raw.strip().lower()
     else:
         value = raw
     return validate_config(dataclasses.replace(config, **{name: value}))

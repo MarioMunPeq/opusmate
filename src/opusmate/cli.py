@@ -25,6 +25,11 @@ from rich.table import Table
 
 from opusmate import __version__
 from opusmate.core.backup import create_backup, list_backups, restore_backup
+from opusmate.core.compare import (
+    compare_files,
+    compare_libraries,
+    extract_ab_preview,
+)
 from opusmate.core.config import (
     Config,
     config_path,
@@ -44,6 +49,7 @@ from opusmate.core.covers import (
     remove_cover,
     resize_cover,
 )
+from opusmate.core.cue import DEFAULT_SPLIT_TEMPLATE, SPLIT_FIELDS, load_cue, split_cue
 from opusmate.core.duplicates import (
     group_duplicates,
     inspect_audio,
@@ -51,6 +57,12 @@ from opusmate.core.duplicates import (
 )
 from opusmate.core.files import SUPPORTED_EXTENSIONS, default_output_dir, iter_audio_files
 from opusmate.core.formats import FORMAT_CHOICES, resolve_format
+from opusmate.core.library import (
+    default_library_path,
+    library_list,
+    library_stats,
+    scan_library,
+)
 from opusmate.core.metadata import (
     DEFAULT_UNWANTED,
     batch_update,
@@ -72,7 +84,13 @@ from opusmate.core.pipeline import (
     run_jobs,
 )
 from opusmate.core.playlist import build_m3u, write_m3u
-from opusmate.core.presets import PRESET_CHOICES, resolve_bitrate
+from opusmate.core.presets import (
+    CLI_PRESET_CHOICES,
+    PRESET_CHOICES,
+    is_auto_preset,
+    resolve_bitrate,
+)
+from opusmate.core.r128 import RECOMMENDED_TARGETS, normalize_opus_files
 from opusmate.core.replaygain import (
     check_rsgain,
     normalize_files,
@@ -354,7 +372,11 @@ def convert_command(
         None,
         "--preset",
         "-p",
-        help="Calidad: " + ", ".join(PRESET_CHOICES) + ". Por defecto: 128.",
+        help=(
+            "Calidad: "
+            + ", ".join(CLI_PRESET_CHOICES)
+            + ". 'auto' elige según el original. Por defecto: 128."
+        ),
     ),
     kbps: int | None = typer.Option(
         None,
@@ -405,7 +427,7 @@ def convert_command(
     normalize: bool | None = typer.Option(
         None,
         "--normalize/--no-normalize",
-        help="Normalizar volumen con rsgain al terminar.",
+        help="Normalizar volumen al terminar (R128 en Opus, rsgain en el resto).",
     ),
     rsgain: Path | None = typer.Option(
         None,
@@ -415,7 +437,25 @@ def convert_command(
     target_lufs: float | None = typer.Option(
         None,
         "--target-lufs",
-        help="Objetivo de volumen en LUFS (por defecto -18).",
+        help=(
+            "Objetivo de volumen en LUFS (por defecto -18). "
+            f"Recomendados: {', '.join(f'{value:g}' for value in RECOMMENDED_TARGETS)}."
+        ),
+    ),
+    check_lossless: bool = typer.Option(
+        True,
+        "--check-lossless/--no-check-lossless",
+        help="Analizar el espectro de FLAC/WAV para detectar falsos sin pérdida.",
+    ),
+    use_library: bool = typer.Option(
+        True,
+        "--library/--no-library",
+        help="Usar la base SQLite para saltar conversiones ya registradas.",
+    ),
+    library_db: Path | None = typer.Option(
+        None,
+        "--library-path",
+        help="Ruta de la base SQLite. Por defecto: la biblioteca del usuario.",
     ),
     report: Path | None = typer.Option(
         None,
@@ -435,6 +475,7 @@ def convert_command(
 ) -> None:
     """Convierte archivos de audio, limpia tags y normaliza el volumen."""
     settings = _load_settings()
+    auto_bitrate = is_auto_preset(preset)
     try:
         if preset is None and kbps is None:
             bitrate = resolve_bitrate(None, settings.bitrate)
@@ -466,16 +507,21 @@ def convert_command(
     rsgain_path = None
     normalize_note = "omitida (--no-normalize)"
     normalize_failed = False
+    r128_mode = selected_format.key == "opus"
     if normalize_enabled:
-        rsgain_info = check_rsgain(rsgain)
-        if rsgain_info.path is None:
-            _warn(rsgain_info.message)
-            normalize_note = "omitida (rsgain no encontrado)"
+        if r128_mode:
+            normalize_note = "pendiente (R128)"
         else:
-            _print_tool(rsgain_info)
-            rsgain_path = rsgain_info.path
-            normalize_note = "pendiente"
+            rsgain_info = check_rsgain(rsgain)
+            if rsgain_info.path is None:
+                _warn(rsgain_info.message)
+                normalize_note = "omitida (rsgain no encontrado)"
+            else:
+                _print_tool(rsgain_info)
+                rsgain_path = rsgain_info.path
+                normalize_note = "pendiente"
 
+    selected_library = (library_db or default_library_path()) if use_library else None
     options = ConversionOptions(
         input_path=source,
         output_dir=output_dir,
@@ -490,6 +536,9 @@ def convert_command(
         dry_run=dry_run,
         workers=jobs or settings.jobs or default_workers(),
         ffmpeg=info.path,
+        auto_bitrate=auto_bitrate,
+        detect_fake_lossless=check_lossless,
+        library_path=selected_library,
     )
 
     started = time.monotonic()
@@ -503,7 +552,12 @@ def convert_command(
             "Extensiones soportadas: mp3, m4a, flac, wav, ogg, wma y aac.",
         )
 
-    bitrate_label = "" if selected_format.lossless else f"{bitrate} kbps · "
+    if selected_format.lossless:
+        bitrate_label = ""
+    elif auto_bitrate:
+        bitrate_label = "auto · "
+    else:
+        bitrate_label = f"{bitrate} kbps · "
     console.print(
         f"[bold]opusmate[/bold] · {len(job_list)} archivo(s) · "
         f"{selected_format.label} · {bitrate_label}{options.workers} en paralelo"
@@ -522,11 +576,29 @@ def convert_command(
 
     if dry_run:
         _print_dry_run_table(job_list)
-        if normalize_enabled and rsgain_path is not None:
+        if normalize_enabled:
             normalize_note = "simulada (dry-run)"
-    elif normalize_enabled and rsgain_path is not None:
+    elif normalize_enabled:
         converted = [job.destination for job in job_list if job.status is JobStatus.CONVERTED]
-        if converted:
+        if not converted:
+            normalize_note = "sin archivos nuevos"
+        elif r128_mode:
+            console.print("[cyan]Normalizando volumen con R128 (Opus)…[/cyan]")
+            r128_results = normalize_opus_files(
+                converted,
+                info.path,
+                target_lufs=selected_lufs,
+            )
+            failures = [result for result in r128_results if not result.success]
+            if failures:
+                for failure in failures:
+                    _warn(f"{failure.path}: {failure.error or 'R128 falló'}")
+                normalize_note = "con errores"
+                normalize_failed = True
+            else:
+                _ok(f"R128 aplicado a {len(converted)} archivo(s)")
+                normalize_note = f"ok ({len(converted)} archivo(s), {selected_lufs:g} LUFS)"
+        elif rsgain_path is not None:
             console.print("[cyan]Normalizando volumen con rsgain…[/cyan]")
             result = normalize_files(converted, rsgain_path, target_lufs=selected_lufs)
             if result.success:
@@ -537,7 +609,7 @@ def convert_command(
                 normalize_note = "con errores"
                 normalize_failed = True
         else:
-            normalize_note = "sin archivos nuevos"
+            normalize_note = "omitida (rsgain no encontrado)"
 
     elapsed = time.monotonic() - started
     _print_summary(job_list, output_dir, elapsed, normalize_note)
@@ -551,7 +623,7 @@ def convert_command(
                 "destination": job.destination,
                 "status": job.status,
                 "format": selected_format.key,
-                "bitrate": None if selected_format.lossless else bitrate,
+                "bitrate": job.bitrate,
                 "cover": job.used_cover,
                 "error": job.error,
             }
@@ -562,6 +634,311 @@ def convert_command(
 
     if any(job.status is JobStatus.FAILED for job in job_list) or normalize_failed:
         raise typer.Exit(1)
+
+
+@app.command("compare")
+def compare_command(
+    original: Path = typer.Argument(
+        ...,
+        exists=True,
+        readable=True,
+        help="Archivo original o carpeta de originales.",
+    ),
+    converted: Path = typer.Argument(
+        ...,
+        exists=True,
+        readable=True,
+        help="Archivo convertido o carpeta de conversiones.",
+    ),
+    position: float | None = typer.Option(
+        None,
+        "--position",
+        help="Segundo donde preparar el A/B. Por defecto: mitad de la pista.",
+    ),
+    ab_duration: float = typer.Option(
+        10.0,
+        "--ab-duration",
+        min=0.1,
+        help="Duración del fragmento A/B en segundos.",
+    ),
+    quality: bool | None = typer.Option(
+        None,
+        "--quality/--no-quality",
+        help="Calcular diferencia espectral y de loudness con ffmpeg.",
+    ),
+    ab_dir: Path | None = typer.Option(
+        None,
+        "--ab-dir",
+        help="Extraer los dos fragmentos A/B a esta carpeta (WAV).",
+    ),
+    report: Path | None = typer.Option(
+        None,
+        "--report",
+        help="Guarda el resultado en un informe .json o .csv.",
+    ),
+) -> None:
+    """Compara original y convertido: tamaño, bitrate, calidad y A/B."""
+    info = check_ffmpeg()
+    if original.is_dir() or converted.is_dir():
+        if not (original.is_dir() and converted.is_dir()):
+            _fail("Para comparar una biblioteca indica dos carpetas.")
+        if not info.found and quality:
+            _fail(info.message)
+        result = compare_libraries(
+            original,
+            converted,
+            analyze_quality=quality is True,
+            ffmpeg=info.path or "ffmpeg",
+        )
+        table = Table(title="Ahorro de la biblioteca", box=box.ROUNDED, title_justify="left")
+        table.add_column("Concepto", style="bold")
+        table.add_column("Valor", justify="right")
+        table.add_row("Archivos originales", str(result.original_count))
+        table.add_row("Archivos convertidos", str(result.converted_count))
+        table.add_row("Parejas comparadas", str(result.matched_count))
+        table.add_row("Tamaño original", _format_size(result.original_total))
+        table.add_row("Tamaño convertido", _format_size(result.converted_total))
+        table.add_row("Ahorro", _format_size(result.saved_bytes))
+        table.add_row("Reducción", f"{result.reduction_percent:.1f} %")
+        if result.unmatched_original or result.unmatched_converted:
+            table.add_row(
+                "Sin pareja",
+                f"{result.unmatched_original} original(es), "
+                f"{result.unmatched_converted} convertido(s)",
+            )
+        console.print(table)
+        rows = [_comparison_row(pair) for pair in result.pairs]
+        _write_report(rows, report)
+        return
+
+    if not info.found and quality is not False:
+        _fail(info.message)
+    result = compare_files(
+        original,
+        converted,
+        ffmpeg=info.path or "ffmpeg",
+        analyze_quality=quality is not False,
+        ab_duration=ab_duration,
+        ab_start=position,
+    )
+    table = Table(title="Comparación", box=box.ROUNDED, title_justify="left")
+    table.add_column("Concepto", style="bold")
+    table.add_column("Original", justify="right")
+    table.add_column("Convertido", justify="right")
+    table.add_row("Tamaño", _format_size(result.original_size), _format_size(result.converted_size))
+    table.add_row(
+        "Bitrate", _format_kbps(result.original_bitrate), _format_kbps(result.converted_bitrate)
+    )
+    table.add_row(
+        "Duración",
+        _format_seconds(result.original_duration),
+        _format_seconds(result.converted_duration),
+    )
+    table.add_row(
+        "Loudness",
+        _format_lufs(result.loudness_before),
+        _format_lufs(result.loudness_after),
+    )
+    console.print(table)
+
+    quality_table = Table(title="Calidad objetiva", box=box.SIMPLE, title_justify="left")
+    quality_table.add_column("Métrica", style="bold")
+    quality_table.add_column("Valor", justify="right")
+    quality_table.add_row("Ahorro", _format_size(result.saved_bytes))
+    quality_table.add_row("Reducción", f"{result.reduction_percent:.1f} %")
+    if result.loudness_delta is not None:
+        quality_table.add_row("Diferencia de loudness", f"{result.loudness_delta:+.1f} LU")
+    if result.spectral_similarity is not None:
+        quality_table.add_row("Similitud espectral", f"{result.spectral_similarity:.1f} %")
+    if result.spectral_difference_db is not None:
+        quality_table.add_row("Diferencia espectral", f"{result.spectral_difference_db:.1f} dB")
+    if result.quality_score is not None:
+        quality_table.add_row("Índice de calidad", f"{result.quality_score:.1f}/100")
+    if result.error:
+        quality_table.add_row("Aviso", escape(result.error))
+    console.print(quality_table)
+
+    if ab_dir is not None:
+        if not info.found:
+            _fail(info.message)
+        preview = result.ab
+        if preview is None or preview.duration <= 0:
+            _fail("No se pudo preparar el fragmento A/B.")
+        outputs = extract_ab_preview(preview, ab_dir, ffmpeg=info.path)
+        _ok(f"A/B preparado en {preview.start:.1f}s: {outputs[0].name} / {outputs[1].name}")
+
+    _write_report([_comparison_row(result)], report)
+
+
+@app.command("split")
+def split_command(
+    cue: Path = typer.Argument(
+        ...,
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="Archivo .cue del álbum.",
+    ),
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        "-o",
+        help="Carpeta de salida. Por defecto: <cue>/<álbum>.",
+    ),
+    image: Path | None = typer.Option(
+        None,
+        "--image",
+        exists=True,
+        dir_okay=False,
+        help="Imagen única (FLAC/WAV/APE) si el CUE no la encuentra.",
+    ),
+    template: str = typer.Option(
+        DEFAULT_SPLIT_TEMPLATE,
+        "--template",
+        help="Plantilla de pista. Campos: " + ", ".join(SPLIT_FIELDS),
+    ),
+    preset: str | None = typer.Option(
+        None,
+        "--preset",
+        "-p",
+        help="Calidad de salida: " + ", ".join(PRESET_CHOICES) + ".",
+    ),
+    kbps: int | None = typer.Option(
+        None,
+        "--kbps",
+        help="Bitrate manual en kbps (con 'personalizado').",
+    ),
+    cover: bool = typer.Option(
+        True,
+        "--cover/--no-cover",
+        help="Incrustar carátula incrustada o cover.jpg de la carpeta.",
+    ),
+    overwrite: bool = typer.Option(
+        False,
+        "--overwrite",
+        help="Volver a cortar pistas que ya existan.",
+    ),
+    report: Path | None = typer.Option(
+        None,
+        "--report",
+        help="Guarda el resultado en un informe .json o .csv.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Muestra las pistas y destinos sin cortar nada.",
+    ),
+) -> None:
+    """Divide .cue + imagen única directamente en pistas Opus."""
+    settings = _load_settings()
+    try:
+        bitrate = resolve_bitrate(preset, kbps)
+    except ValueError as exc:
+        _fail(str(exc))
+    if is_auto_preset(preset):
+        bitrate = settings.bitrate
+
+    info = check_ffmpeg()
+    if not info.found:
+        _fail(info.message)
+    _print_tool(info)
+
+    try:
+        sheet = load_cue(cue)
+    except (OSError, ValueError) as exc:
+        _fail("No se pudo leer el CUE.", str(exc))
+
+    started = time.monotonic()
+    try:
+        results = split_cue(
+            cue,
+            output,
+            template=template,
+            bitrate=bitrate,
+            ffmpeg=info.path,
+            image_path=image,
+            overwrite=overwrite,
+            cover=cover,
+            dry_run=dry_run,
+        )
+    except (OSError, ValueError) as exc:
+        _fail("No se pudo dividir el álbum.", str(exc))
+
+    table = Table(title="División del álbum", box=box.SIMPLE, title_justify="left")
+    table.add_column("#", justify="right")
+    table.add_column("Título", overflow="fold")
+    table.add_column("Destino", overflow="fold")
+    table.add_column("Estado")
+    for result in results:
+        table.add_row(
+            f"{result.track.number:02d}",
+            escape(result.track.title or "-"),
+            escape(str(result.destination or result.error or "-")),
+            escape(result.status),
+        )
+    console.print(table)
+    _write_report(
+        [
+            {
+                "track": result.track.number,
+                "title": result.track.title,
+                "destination": result.destination,
+                "status": result.status,
+                "error": result.error,
+                "warnings": ", ".join(result.warnings or []),
+            }
+            for result in results
+        ],
+        report,
+    )
+
+    failed = [result for result in results if result.status == "fallida"]
+    if failed:
+        for result in failed:
+            _warn(f"{result.destination}: {result.error or 'error desconocido'}")
+        raise typer.Exit(1)
+    action = "Se cortarían" if dry_run else "Cortadas"
+    _ok(
+        f"{action} {len(results)} pista(s) de {sheet.album or cue.stem} "
+        f"a {bitrate} kbps en {_format_elapsed(time.monotonic() - started)}"
+    )
+
+
+def _format_size(size: int | float | None) -> str:
+    value = float(size or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(value) < 1024 or unit == "TB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} TB"
+
+
+def _format_kbps(value: int | None) -> str:
+    return f"{round(value / 1000)} kbps" if value else "-"
+
+
+def _format_lufs(value: float | None) -> str:
+    return f"{value:.1f} LUFS" if value is not None else "-"
+
+
+def _comparison_row(result: object) -> dict[str, object]:
+    return {
+        "original": getattr(result, "original", None),
+        "converted": getattr(result, "converted", None),
+        "original_size": getattr(result, "original_size", 0),
+        "converted_size": getattr(result, "converted_size", 0),
+        "saved_bytes": getattr(result, "saved_bytes", 0),
+        "reduction_percent": getattr(result, "reduction_percent", 0.0),
+        "original_bitrate": getattr(result, "original_bitrate", None),
+        "converted_bitrate": getattr(result, "converted_bitrate", None),
+        "loudness_before": getattr(result, "loudness_before", None),
+        "loudness_after": getattr(result, "loudness_after", None),
+        "loudness_delta": getattr(result, "loudness_delta", None),
+        "spectral_similarity": getattr(result, "spectral_similarity", None),
+        "spectral_difference_db": getattr(result, "spectral_difference_db", None),
+        "quality_score": getattr(result, "quality_score", None),
+        "error": getattr(result, "error", None),
+    }
 
 
 @app.command("clean")
@@ -710,7 +1087,7 @@ def normalize_command(
         help="Muestra lo que haría sin ejecutar rsgain.",
     ),
 ) -> None:
-    """Normaliza el volumen con ReplayGain (rsgain)."""
+    """Normaliza Opus con R128 y el resto de formatos con ReplayGain (rsgain)."""
     settings = _load_settings()
     selected_lufs = settings.target_lufs if target_lufs is None else target_lufs
     try:
@@ -718,48 +1095,100 @@ def normalize_command(
     except ValueError as exc:
         _fail(str(exc))
 
-    info = check_rsgain(rsgain)
-    if info.path is None:
-        _fail(info.message)
-    _print_tool(info)
-
     files = iter_audio_files(source, recursive=recursive, extensions=SUPPORTED_EXTENSIONS)
     if not files:
         _fail(f"No se encontraron archivos de audio en {source}")
 
     started = time.monotonic()
-    # Una carpeta se procesa en modo easy (recursivo y multihilo); una lista de
-    # archivos concretos se procesa en modo custom.
-    targets = [source] if source.is_dir() else files
-    result = normalize_files(targets, info.path, dry_run=dry_run, target_lufs=selected_lufs)
-    if not result.success:
-        _fail(result.error or "rsgain falló")
+    opus_files = [path for path in files if path.suffix.lower() == ".opus"]
+    other_files = [path for path in files if path.suffix.lower() != ".opus"]
+    r128_results = []
+    rsgain_result = None
+    rsgain_info = None
 
+    if opus_files:
+        ffmpeg_info = check_ffmpeg()
+        if not ffmpeg_info.found:
+            _fail(ffmpeg_info.message)
+        _print_tool(ffmpeg_info)
+        console.print("[cyan]Midiendo y aplicando R128 en Opus…[/cyan]")
+        r128_results = normalize_opus_files(
+            opus_files,
+            ffmpeg_info.path,
+            target_lufs=selected_lufs,
+            dry_run=dry_run,
+        )
+
+    if other_files:
+        rsgain_info = check_rsgain(rsgain)
+        if rsgain_info.path is None:
+            _fail(rsgain_info.message)
+        _print_tool(rsgain_info)
+        # Si solo hay archivos no Opus y la entrada es una carpeta, se usa el
+        # modo easy de rsgain; en una carpeta mixta se procesan solo los demás.
+        targets = [source] if source.is_dir() and not opus_files else other_files
+        rsgain_result = normalize_files(
+            targets,
+            rsgain_info.path,
+            dry_run=dry_run,
+            target_lufs=selected_lufs,
+        )
+        if not rsgain_result.success:
+            _fail(rsgain_result.error or "rsgain falló")
+
+    r128_failures = [result for result in r128_results if not result.success]
     table = Table(title="Resumen", box=box.ROUNDED, title_justify="left")
     table.add_column("Concepto", style="bold")
     table.add_column("Valor", justify="right")
     table.add_row("Archivos", str(len(files)))
+    table.add_row("Opus con R128", str(len(opus_files)))
+    table.add_row("ReplayGain (rsgain)", str(len(other_files)))
     table.add_row("Modo", "simulación" if dry_run else "normalizado")
     table.add_row("Objetivo", f"{selected_lufs:g} LUFS")
-    table.add_row("rsgain", escape(str(info.path)))
+    if rsgain_info is not None and rsgain_info.path is not None:
+        table.add_row("rsgain", escape(str(rsgain_info.path)))
     table.add_row("Tiempo", _format_elapsed(time.monotonic() - started))
     console.print(table)
-    if dry_run:
-        console.print("[dim]Comando(s) que se ejecutarían:[/dim]")
-        for command in result.commands:
+
+    if dry_run and rsgain_result is not None:
+        console.print("[dim]Comando(s) de rsgain que se ejecutarían:[/dim]")
+        for command in rsgain_result.commands:
             console.print(" ".join(command), markup=False)
 
-    _write_report(
-        [
-            {
-                "path": path,
-                "mode": "simulación" if dry_run else "normalizado",
-                "target_lufs": selected_lufs,
-            }
-            for path in files
-        ],
-        report,
+    rows: list[dict[str, object]] = [
+        {
+            "path": result.path,
+            "mode": "r128",
+            "target_lufs": selected_lufs,
+            "measured_lufs": result.measured_lufs,
+            "gain_db": result.gain_db,
+            "r128_track_gain": result.tag_value,
+            "opus_head_output_gain_q7_8": result.output_gain_q7_8,
+            "dry_run": dry_run,
+            "error": result.error,
+        }
+        for result in r128_results
+    ]
+    rows.extend(
+        {
+            "path": path,
+            "mode": "replaygain",
+            "target_lufs": selected_lufs,
+            "measured_lufs": None,
+            "gain_db": None,
+            "r128_track_gain": None,
+            "opus_head_output_gain_q7_8": None,
+            "dry_run": dry_run,
+            "error": None,
+        }
+        for path in other_files
     )
+    _write_report(rows, report)
+
+    if r128_failures:
+        for failure in r128_failures:
+            _warn(f"{failure.path}: {failure.error or 'R128 falló'}")
+        raise typer.Exit(1)
 
 
 @app.command("scan")
@@ -1353,6 +1782,10 @@ config_app = typer.Typer(
     help="Consulta y cambia la configuración persistente.",
     no_args_is_help=True,
 )
+library_app = typer.Typer(
+    help="Escanea y consulta la biblioteca SQLite.",
+    no_args_is_help=True,
+)
 
 
 @covers_app.command("extract")
@@ -1763,7 +2196,7 @@ def meta_rename_command(
     template: str = typer.Option(
         DEFAULT_TEMPLATE,
         "--template",
-        help="Plantilla con los campos de los tags.",
+        help="Plantilla de nombre. Campos: " + ", ".join(TEMPLATE_FIELDS),
     ),
     recursive: bool = typer.Option(True, "--recursive/--no-recursive"),
     report: Path | None = typer.Option(None, "--report"),
@@ -1988,9 +2421,167 @@ def config_reset_command(
     _ok(f"Configuración restaurada en {target}")
 
 
+@library_app.command("scan")
+def library_scan_command(
+    source: Path = typer.Argument(
+        ...,
+        exists=True,
+        readable=True,
+        help="Archivo de audio o carpeta a escanear.",
+    ),
+    db: Path | None = typer.Option(
+        None,
+        "--db",
+        help="Ruta de la base SQLite. Por defecto: la biblioteca del usuario.",
+    ),
+    recursive: bool = typer.Option(True, "--recursive/--no-recursive"),
+    compute_hash: bool = typer.Option(
+        True,
+        "--hash/--no-hash",
+        help="Calcular SHA-256 de los archivos nuevos o modificados.",
+    ),
+    report: Path | None = typer.Option(None, "--report"),
+) -> None:
+    """Escanea solo archivos nuevos o modificados."""
+    started = time.monotonic()
+    try:
+        result = scan_library(
+            source,
+            db,
+            recursive=recursive,
+            compute_hash=compute_hash,
+        )
+    except (OSError, ValueError) as exc:
+        _fail("No se pudo escanear la biblioteca.", str(exc))
+
+    table = Table(title="Biblioteca", box=box.ROUNDED, title_justify="left")
+    table.add_column("Concepto", style="bold")
+    table.add_column("Valor", justify="right")
+    table.add_row("Base de datos", escape(str(result.db_path)))
+    table.add_row("Archivos", str(result.total))
+    table.add_row("Nuevos", str(result.added))
+    table.add_row("Modificados", str(result.updated))
+    table.add_row("Sin cambios", str(result.unchanged))
+    table.add_row("Tiempo", _format_elapsed(time.monotonic() - started))
+    console.print(table)
+    _write_report(
+        [
+            {
+                "db": result.db_path,
+                "root": result.root,
+                "total": result.total,
+                "added": result.added,
+                "updated": result.updated,
+                "unchanged": result.unchanged,
+            }
+        ],
+        report,
+    )
+
+
+@library_app.command("list")
+def library_list_command(
+    db: Path | None = typer.Option(None, "--db"),
+    status: str | None = typer.Option(
+        None,
+        "--status",
+        help="Filtrar por estado: pending, converted o failed.",
+    ),
+    search: str | None = typer.Option(None, "--search", help="Buscar en tags o ruta."),
+    limit: int | None = typer.Option(None, "--limit", min=1),
+    report: Path | None = typer.Option(None, "--report"),
+) -> None:
+    """Lista los archivos registrados en la biblioteca."""
+    entries = library_list(db, status=status, search=search, limit=limit)
+    if not entries:
+        _ok("La biblioteca está vacía o no hay coincidencias.")
+        return
+    table = Table(title="Archivos", box=box.SIMPLE, title_justify="left")
+    table.add_column("Estado")
+    table.add_column("Artista - Título", overflow="fold")
+    table.add_column("Formato")
+    table.add_column("Bitrate", justify="right")
+    table.add_column("Ruta", overflow="fold")
+    for entry in entries:
+        label = " - ".join(part for part in (entry.artist, entry.title) if part) or "-"
+        table.add_row(
+            escape(entry.status),
+            escape(label),
+            escape(entry.format or "-"),
+            _format_kbps(entry.bitrate),
+            escape(str(entry.path)),
+        )
+    console.print(table)
+    _write_report(
+        [
+            {
+                "path": entry.path,
+                "status": entry.status,
+                "artist": entry.artist,
+                "title": entry.title,
+                "album": entry.album,
+                "track": entry.track,
+                "format": entry.format,
+                "bitrate": entry.bitrate,
+                "duration": entry.duration,
+                "lossless": entry.lossless,
+                "hash": entry.hash,
+                "converted_path": entry.converted_path,
+                "error": entry.error,
+            }
+            for entry in entries
+        ],
+        report,
+    )
+
+
+@library_app.command("stats")
+def library_stats_command(
+    db: Path | None = typer.Option(None, "--db"),
+    report: Path | None = typer.Option(None, "--report"),
+) -> None:
+    """Muestra totales y ahorro de la biblioteca."""
+    stats = library_stats(db)
+    table = Table(title="Estadísticas", box=box.ROUNDED, title_justify="left")
+    table.add_column("Concepto", style="bold")
+    table.add_column("Valor", justify="right")
+    table.add_row("Archivos", str(stats.total_files))
+    table.add_row("Tamaño", _format_size(stats.total_size))
+    table.add_row("Duración", _format_seconds(stats.total_duration))
+    table.add_row("Convertidos", str(stats.converted))
+    table.add_row("Pendientes", str(stats.pending))
+    table.add_row("Fallidos", str(stats.failed))
+    table.add_row("Ahorro", _format_size(stats.saved_bytes))
+    table.add_row("Reducción", f"{stats.savings_percent:.1f} %")
+    if stats.by_format:
+        formats = ", ".join(f"{name}: {count}" for name, count in sorted(stats.by_format.items()))
+        table.add_row("Formatos", escape(formats))
+    console.print(table)
+    _write_report(
+        [
+            {
+                "total_files": stats.total_files,
+                "total_size": stats.total_size,
+                "total_duration": stats.total_duration,
+                "converted": stats.converted,
+                "pending": stats.pending,
+                "failed": stats.failed,
+                "converted_source_size": stats.converted_source_size,
+                "converted_output_size": stats.converted_output_size,
+                "saved_bytes": stats.saved_bytes,
+                "savings_percent": stats.savings_percent,
+                "missing_outputs": stats.missing_outputs,
+                "by_format": stats.by_format,
+            }
+        ],
+        report,
+    )
+
+
 app.add_typer(covers_app, name="covers")
 app.add_typer(meta_app, name="meta")
 app.add_typer(config_app, name="config")
+app.add_typer(library_app, name="library")
 
 
 @app.command("gui")

@@ -1,0 +1,109 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{CoreError, Result};
+
+pub const DEFAULT_BITRATE_KBPS: u16 = 128;
+pub const QUALITY_PRESETS_KBPS: [u16; 6] = [64, 96, 128, 160, 192, 256];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BitrateChoice {
+    Preset(u16),
+    Auto,
+    Custom(u16),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BitratePlan {
+    pub bitrate_kbps: u16,
+    pub source_kbps: Option<u16>,
+    pub automatic: bool,
+    pub warning_es: Option<String>,
+}
+
+pub fn resolve_bitrate(choice: BitrateChoice) -> Result<u16> {
+    match choice {
+        BitrateChoice::Preset(kbps) if QUALITY_PRESETS_KBPS.contains(&kbps) => Ok(kbps),
+        BitrateChoice::Preset(kbps) => Err(CoreError::InvalidInput(format!(
+            "Preset de bitrate no válido: {kbps}. Usa 64, 96, 128, 160, 192 o 256 kbps."
+        ))),
+        BitrateChoice::Auto => Ok(DEFAULT_BITRATE_KBPS),
+        BitrateChoice::Custom(kbps) if (64..=256).contains(&kbps) => Ok(kbps),
+        BitrateChoice::Custom(kbps) => Err(CoreError::InvalidInput(format!(
+            "El bitrate personalizado debe estar entre 64 y 256 kbps; se recibió {kbps}."
+        ))),
+    }
+}
+
+pub fn plan_bitrate(
+    choice: BitrateChoice,
+    source_kbps: Option<u16>,
+    source_is_lossless: bool,
+    output_is_lossless: bool,
+) -> Result<BitratePlan> {
+    let requested = resolve_bitrate(choice)?;
+    let automatic = choice == BitrateChoice::Auto;
+    let mut bitrate_kbps = if automatic {
+        match (source_kbps, source_is_lossless) {
+            (Some(source), false) => QUALITY_PRESETS_KBPS
+                .into_iter()
+                .filter(|preset| *preset <= source)
+                .max()
+                .unwrap_or(source),
+            _ => DEFAULT_BITRATE_KBPS,
+        }
+    } else {
+        requested
+    };
+
+    let mut warning_es = None;
+    if !output_is_lossless
+        && let Some(source) = source_kbps
+        && bitrate_kbps > source
+    {
+        warning_es = Some(format!(
+            "El original es de {source} kbps; se limita la salida para no superar su bitrate."
+        ));
+        bitrate_kbps = source;
+    }
+
+    Ok(BitratePlan {
+        bitrate_kbps,
+        source_kbps,
+        automatic,
+        warning_es,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_caps_to_best_preset_and_never_upsamples_lossy_audio() {
+        let plan = plan_bitrate(BitrateChoice::Auto, Some(150), false, false).unwrap();
+        assert_eq!(plan.bitrate_kbps, 128);
+
+        let low_rate = plan_bitrate(BitrateChoice::Auto, Some(40), false, false).unwrap();
+        assert_eq!(low_rate.bitrate_kbps, 40);
+    }
+
+    #[test]
+    fn explicit_bitrate_is_limited_with_a_spanish_warning() {
+        let plan = plan_bitrate(BitrateChoice::Preset(256), Some(128), false, false).unwrap();
+        assert_eq!(plan.bitrate_kbps, 128);
+        assert!(plan.warning_es.unwrap().contains("no superar"));
+    }
+
+    #[test]
+    fn lossless_output_does_not_apply_a_bitrate_limit() {
+        let plan = plan_bitrate(BitrateChoice::Preset(256), Some(128), false, true).unwrap();
+        assert_eq!(plan.bitrate_kbps, 256);
+        assert!(plan.warning_es.is_none());
+    }
+
+    #[test]
+    fn rejects_custom_quality_outside_the_ui_range() {
+        assert!(resolve_bitrate(BitrateChoice::Custom(320)).is_err());
+    }
+}

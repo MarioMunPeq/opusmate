@@ -107,6 +107,17 @@ def test_set_config_value_clave_desconocida() -> None:
         set_config_value(Config(), "color", "azul")
 
 
+def test_config_persiste_reglas_y_tema(tmp_path: Path) -> None:
+    target = tmp_path / "config.toml"
+    original = Config(rules=str(tmp_path / "rules.toml"), theme="dark")
+
+    save_config(original, target)
+
+    assert load_config(target) == original
+    with pytest.raises(ValueError, match="theme"):
+        Config.from_dict({"theme": "azul"})
+
+
 def test_config_keys_es_estable() -> None:
     assert set(CONFIG_KEYS) == {
         "bitrate",
@@ -118,4 +129,6 @@ def test_config_keys_es_estable() -> None:
         "target_lufs",
         "template",
         "output",
+        "rules",
+        "theme",
     }

@@ -9,12 +9,22 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
+from opusmate.core.audio import AudioStats
+from opusmate.core.bitrate import plan_bitrate
 from opusmate.core.convert import ConversionResult, convert_file
 from opusmate.core.covers import copy_cover
 from opusmate.core.files import iter_audio_files
 from opusmate.core.formats import OPUS, OutputFormat
+from opusmate.core.library import (
+    LibraryEntry,
+    already_converted,
+    get_library_entries,
+    record_conversion,
+)
+from opusmate.core.metatags import first_value
 from opusmate.core.naming import DEFAULT_TEMPLATE, build_destination
-from opusmate.core.tags import CleanupRules, clean_tags
+from opusmate.core.spectrum import detect_fake_lossless
+from opusmate.core.tags import CleanupRules, TrackMetadata, clean_tags
 
 
 class JobStatus(str, Enum):
@@ -38,7 +48,9 @@ class ConversionJob:
     error: str | None = None
     used_cover: bool = False
     tag_changes: bool = False
+    bitrate: int | None = None
     warnings: list[str] = field(default_factory=list)
+    audio_stats: AudioStats | None = None
 
 
 @dataclass
@@ -58,6 +70,9 @@ class ConversionOptions:
     dry_run: bool = False
     workers: int = 1
     ffmpeg: Path | str = "ffmpeg"
+    auto_bitrate: bool = False
+    detect_fake_lossless: bool = False
+    library_path: Path | None = None
 
 
 ProgressCallback = Callable[[ConversionJob], None]
@@ -84,6 +99,30 @@ def _excluded_output_dirs(root: Path, output_dir: Path) -> list[Path]:
     return [output_dir]
 
 
+def _cached_source_data(entry: LibraryEntry) -> tuple[TrackMetadata, AudioStats]:
+    tags = entry.tags
+    artist = ", ".join(tags.get("artist", [])) or entry.artist
+    metadata = TrackMetadata(
+        artist=artist,
+        title=entry.title or first_value(tags, "title"),
+        album=entry.album or first_value(tags, "album"),
+        track=entry.track or first_value(tags, "track"),
+        albumartist=first_value(tags, "albumartist"),
+        disc=first_value(tags, "discnumber"),
+        year=first_value(tags, "date"),
+        genre=first_value(tags, "genre"),
+    )
+    stats = AudioStats(
+        path=entry.path,
+        size=entry.size,
+        duration=entry.duration,
+        bitrate=entry.bitrate,
+        lossless=entry.lossless,
+        format=entry.format,
+    )
+    return metadata, stats
+
+
 def build_jobs(
     options: ConversionOptions,
     inputs: Sequence[Path | str] | None = None,
@@ -102,15 +141,39 @@ def build_jobs(
     used_destinations: set[str] = set()
     seen_sources: set[str] = set()
 
+    root_files: list[tuple[Path, Path, list[Path]]] = []
+    sources_to_cache: list[Path] = []
+    cache_seen: set[str] = set()
     for root in roots:
         input_root = root if root.is_dir() else root.parent
         exclude = _excluded_output_dirs(root, options.output_dir)
-        for source in iter_audio_files(root, recursive=options.recursive, exclude_dirs=exclude):
+        sources = iter_audio_files(root, recursive=options.recursive, exclude_dirs=exclude)
+        root_files.append((root, input_root, sources))
+        for source in sources:
+            source_key = os.path.normcase(str(source.resolve()))
+            if source_key not in cache_seen:
+                sources_to_cache.append(source)
+                cache_seen.add(source_key)
+
+    cached_entries = (
+        get_library_entries(sources_to_cache, options.library_path)
+        if options.library_path is not None
+        else {}
+    )
+    for _root, input_root, sources in root_files:
+        for source in sources:
             source_key = os.path.normcase(str(source.resolve()))
             if source_key in seen_sources:
                 continue
             seen_sources.add(source_key)
-
+            cached = (
+                cached_entries.get(str(source.expanduser().resolve()))
+                if options.library_path is not None
+                else None
+            )
+            metadata, audio_stats = (
+                _cached_source_data(cached) if cached is not None else (None, None)
+            )
             destination = build_destination(
                 source,
                 input_root,
@@ -118,6 +181,7 @@ def build_jobs(
                 template=options.template,
                 rules=options.rules,
                 extension=options.output_format.extension,
+                metadata=metadata,
             )
 
             # Dos archivos con el mismo artista/título en la misma carpeta no
@@ -136,10 +200,32 @@ def build_jobs(
                 destination = candidate
             used_destinations.add(destination_key)
 
+            cached_conversion = (
+                cached is not None
+                and cached.status == "converted"
+                and cached.converted_path is not None
+                and cached.converted_path.resolve() == destination.resolve()
+                and cached.converted_path.is_file()
+            )
+            library_says_converted = (
+                cached_conversion
+                if cached is not None
+                else (
+                    options.library_path is not None
+                    and already_converted(source, destination, options.library_path)
+                )
+            )
             status = JobStatus.PENDING
-            if destination.exists() and not options.overwrite:
+            if not options.overwrite and (destination.exists() or library_says_converted):
                 status = JobStatus.SKIPPED
-            jobs.append(ConversionJob(source=source, destination=destination, status=status))
+            jobs.append(
+                ConversionJob(
+                    source=source,
+                    destination=destination,
+                    status=status,
+                    audio_stats=audio_stats,
+                )
+            )
     return jobs
 
 
@@ -149,10 +235,24 @@ def _process_job(
     should_cancel: Callable[[], bool] | None = None,
 ) -> ConversionJob:
     try:
+        plan = plan_bitrate(
+            options.bitrate,
+            job.audio_stats or job.source,
+            auto=options.auto_bitrate,
+            lossless_output=options.output_format.lossless,
+        )
+        job.bitrate = plan.bitrate
+        if plan.warning:
+            job.warnings.append(plan.warning)
+        if options.detect_fake_lossless:
+            analysis = detect_fake_lossless(job.source, options.ffmpeg)
+            if analysis is not None and analysis.suspicious:
+                job.warnings.append(f"Posible falso sin pérdida: {analysis.reason}")
+
         result: ConversionResult = convert_file(
             job.source,
             job.destination,
-            options.bitrate,
+            plan.bitrate,
             ffmpeg=options.ffmpeg,
             output_format=options.output_format,
             should_cancel=should_cancel,
@@ -175,6 +275,12 @@ def _process_job(
         if options.copy_covers:
             # embed_cover ya comprueba si ffmpeg dejó la portada incrustada.
             copy_cover(job.source, job.destination)
+
+        if options.library_path is not None:
+            try:
+                record_conversion(job.source, job.destination, options.library_path)
+            except Exception as exc:  # noqa: BLE001 - la biblioteca no rompe el lote
+                job.warnings.append(f"No se pudo actualizar la biblioteca: {exc}")
 
         return job
     except Exception as exc:  # noqa: BLE001 - un fallo aislado no tumba el lote

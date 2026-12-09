@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <rect width="960" height="540" fill="#f3f4f6"/>
+  <rect x="24" y="24" width="912" height="492" rx="18" fill="#ffffff" stroke="#d1d5db"/>
+  <rect x="24" y="24" width="220" height="492" rx="18" fill="#111827"/>
+  <text x="56" y="82" fill="#ffffff" font-family="sans-serif" font-size="30" font-weight="700">opusmate</text>
+  <text x="56" y="148" fill="#bfdbfe" font-family="sans-serif" font-size="18">Convertir</text>
+  <text x="56" y="192" fill="#d1d5db" font-family="sans-serif" font-size="18">Comparar</text>
+  <text x="56" y="236" fill="#d1d5db" font-family="sans-serif" font-size="18">Biblioteca</text>
+  <text x="300" y="108" fill="#111827" font-family="sans-serif" font-size="30" font-weight="700">Captura pendiente</text>
+  <text x="300" y="152" fill="#4b5563" font-family="sans-serif" font-size="18">Sustituir por una captura real de la GUI.</text>
+</svg>

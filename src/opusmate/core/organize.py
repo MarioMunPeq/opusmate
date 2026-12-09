@@ -9,11 +9,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from opusmate.core.metatags import first_value, read_tags
-from opusmate.core.naming import sanitize_filename
+from opusmate.core.naming import (
+    featuring_artists,
+    format_template,
+    make_template_values,
+    primary_artist,
+    sanitize_filename,
+)
 
 DEFAULT_ORGANIZE_TEMPLATE = "{artist}/{album}/{track} - {title}"
 ORGANIZE_FIELDS: tuple[str, ...] = (
     "artist",
+    "artist_full",
+    "primary_artist",
+    "featuring",
     "albumartist",
     "album",
     "title",
@@ -36,11 +45,20 @@ class OrganizeResult:
     error: str | None = None
 
 
-def _values(path: Path) -> dict[str, str]:
+def _values(path: Path) -> dict[str, object]:
     tags = read_tags(path)
-    values = {name: first_value(tags, name) for name in ORGANIZE_FIELDS if name != "original"}
-    values["original"] = path.stem
-    return values
+    full_artist = first_value(tags, "artist")
+    values: dict[str, object] = {
+        name: sanitize_filename(first_value(tags, name))
+        for name in ORGANIZE_FIELDS
+        if name not in {"artist", "artist_full", "primary_artist", "featuring", "original"}
+    }
+    values["artist"] = sanitize_filename(primary_artist(full_artist))
+    values["artist_full"] = sanitize_filename(full_artist)
+    values["primary_artist"] = values["artist"]
+    values["featuring"] = sanitize_filename(featuring_artists(full_artist))
+    values["original"] = sanitize_filename(path.stem)
+    return make_template_values(values)
 
 
 def render_relative_path(
@@ -49,17 +67,14 @@ def render_relative_path(
     *,
     extension: str | None = None,
 ) -> Path:
-    """Convierte una plantilla con ``/`` en una ruta relativa segura."""
+    """Convierte una plantilla con ``/`` en una ruta relativa segura.
+
+    ``{artist}`` usa el artista principal cuando hay colaboraciones; el nombre
+    completo sigue disponible en ``{artist_full}`` y los invitados en
+    ``{featuring}``.
+    """
     values = _values(path)
-    try:
-        rendered = template.format_map(values)
-    except KeyError as exc:
-        available = ", ".join(ORGANIZE_FIELDS)
-        raise ValueError(
-            f"Campo desconocido en la plantilla: {exc.args[0]!r}. Disponibles: {available}"
-        ) from exc
-    except (IndexError, ValueError) as exc:
-        raise ValueError(f"Plantilla inválida: {template!r} ({exc})") from exc
+    rendered = format_template(template, values, ORGANIZE_FIELDS)
 
     parts = [sanitize_filename(part) for part in _PATH_SEPARATORS.split(rendered) if part.strip()]
     parts = [part for part in parts if part]

@@ -14,7 +14,14 @@ from opusmate.core.metatags import (
     read_tags,
     write_tags,
 )
-from opusmate.core.naming import DEFAULT_TEMPLATE, sanitize_filename
+from opusmate.core.naming import (
+    DEFAULT_TEMPLATE,
+    featuring_artists,
+    format_template,
+    make_template_values,
+    primary_artist,
+    sanitize_filename,
+)
 
 try:  # Python >= 3.11
     import tomllib
@@ -221,15 +228,16 @@ class IncompleteEntry:
     tags: dict[str, list[str]] = field(default_factory=dict)
 
 
-def _unique_destination(destination: Path) -> Path:
-    if not destination.exists():
-        return destination
+def _unique_destination(destination: Path, used: set[str]) -> Path:
     counter = 2
-    while True:
+    candidate = destination
+    key = str(candidate.resolve()).casefold()
+    while candidate.exists() or key in used:
         candidate = destination.with_name(f"{destination.stem} ({counter}){destination.suffix}")
-        if not candidate.exists():
-            return candidate
+        key = str(candidate.resolve()).casefold()
         counter += 1
+    used.add(key)
+    return candidate
 
 
 def batch_update(
@@ -359,34 +367,20 @@ def tags_to_filename(
 ) -> list[RenameResult]:
     """Renombra archivos usando sus tags y una plantilla."""
     results: list[RenameResult] = []
+    used_destinations: set[str] = set()
     for item in paths:
         path = Path(item)
         tags = read_tags(path)
-        values = {name: first_value(tags, name) for name in PATTERN_FIELDS}
-        values["original"] = path.stem
+        base = {name: first_value(tags, name) for name in PATTERN_FIELDS}
+        base["primary_artist"] = primary_artist(base["artist"])
+        base["featuring"] = featuring_artists(base["artist"])
+        base["original"] = path.stem
+        values = make_template_values(base)
+        available = (*PATTERN_FIELDS, "primary_artist", "featuring", "original")
         try:
-            rendered = template.format_map(values)
-        except KeyError as exc:
-            available = ", ".join((*PATTERN_FIELDS, "original"))
-            results.append(
-                RenameResult(
-                    source=path,
-                    destination=path,
-                    error=(
-                        f"Campo desconocido en la plantilla: {exc.args[0]!r}. "
-                        f"Disponibles: {available}"
-                    ),
-                )
-            )
-            continue
-        except (IndexError, ValueError) as exc:
-            results.append(
-                RenameResult(
-                    source=path,
-                    destination=path,
-                    error=f"Plantilla inválida: {template!r} ({exc})",
-                )
-            )
+            rendered = format_template(template, values, available)
+        except ValueError as exc:
+            results.append(RenameResult(source=path, destination=path, error=str(exc)))
             continue
 
         name = sanitize_filename(rendered)
@@ -397,9 +391,10 @@ def tags_to_filename(
             continue
         destination = path.with_name(f"{name}{path.suffix}")
         if destination == path:
+            used_destinations.add(str(destination.resolve()).casefold())
             results.append(RenameResult(source=path, destination=path))
             continue
-        destination = _unique_destination(destination)
+        destination = _unique_destination(destination, used_destinations)
         if not dry_run:
             try:
                 path.rename(destination)

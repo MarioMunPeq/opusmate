@@ -124,3 +124,23 @@ def test_organize_errores_no_detienen_el_lote(
     )
 
     assert all(result.error is None for result in results)
+
+
+def test_render_relative_path_usa_artista_principal(
+    mp3_factory: Callable[..., Path],
+) -> None:
+    path = mp3_factory(artist="A feat. B", album="Album", title="Tema", track="3")
+
+    relative = render_relative_path("{primary_artist}/{album}/{track:02} - {title}", path)
+
+    assert relative == Path("A", "Album", "03 - Tema.mp3")
+
+
+def test_render_relative_path_conserva_artista_completo(
+    mp3_factory: Callable[..., Path],
+) -> None:
+    path = mp3_factory(artist="A feat. B", title="Tema")
+
+    relative = render_relative_path("{artist_full}/{title}", path)
+
+    assert relative == Path("A feat. B", "Tema.mp3")

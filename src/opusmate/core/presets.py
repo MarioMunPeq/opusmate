@@ -6,8 +6,11 @@ from __future__ import annotations
 DEFAULT_BITRATE = 128
 QUALITY_PRESETS: tuple[int, ...] = (64, 96, 128, 160, 192, 256)
 CUSTOM_PRESET = "personalizado"
+AUTO_PRESET = "auto"
 PRESETS: dict[str, int] = {str(kbps): kbps for kbps in QUALITY_PRESETS}
 PRESET_CHOICES: tuple[str, ...] = (*PRESETS, CUSTOM_PRESET)
+# La GUI mantiene su lista histórica; la CLI añade además el modo automático.
+CLI_PRESET_CHOICES: tuple[str, ...] = (*PRESET_CHOICES, AUTO_PRESET)
 
 _CUSTOM_ALIASES = {CUSTOM_PRESET, "custom"}
 
@@ -26,14 +29,26 @@ def _normalize_preset(preset: str | int | None) -> str | None:
     return str(preset).strip().lower()
 
 
+def is_auto_preset(preset: str | int | None) -> bool:
+    """True si el preset pide elegir el bitrate según el archivo de origen."""
+    return _normalize_preset(preset) == AUTO_PRESET
+
+
 def resolve_bitrate(preset: str | int | None = None, kbps: int | None = None) -> int:
     """Resuelve el bitrate final a partir de un preset y/o un valor manual.
 
     - Un preset numérico (``64``...``256``) o su nombre como texto.
     - ``personalizado`` exige ``--kbps``.
+    - ``auto`` devuelve el valor por defecto; el pipeline lo recalcula por
+      archivo con :func:`opusmate.core.bitrate.plan_bitrate`.
     - Sin preset ni bitrate se usa 128 kbps.
     """
     name = _normalize_preset(preset)
+
+    if name == AUTO_PRESET:
+        if kbps is not None:
+            raise ValueError("El preset auto no se combina con --kbps")
+        return DEFAULT_BITRATE
 
     if name in _CUSTOM_ALIASES:
         if kbps is None:
