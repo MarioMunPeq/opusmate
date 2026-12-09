@@ -1,11 +1,16 @@
-# Reglas de limpieza de tags para opusmate.
+# Reglas de opusmate: limpieza de tags, marcas de agua y normalización de texto.
 #
 # Uso:
 #   opusmate clean "D:\Musica\Opus" --rules rules.example.toml
 #   opusmate convert "D:\Musica" --rules rules.example.toml
+#   opusmate watermarks "D:\Musica" --rules rules.example.toml
+#   opusmate meta normalize "D:\Musica" --rules rules.example.toml
 #
-# Las expresiones regulares se aplican sin distinguir mayúsculas/minúsculas.
+# Un mismo archivo puede combinar las secciones [cleanup], [watermarks] y
+# [text]. Las expresiones se aplican sin distinguir mayúsculas/minúsculas.
 
+[cleanup]
+# Expresiones regulares que se eliminan de los tags.
 patterns = [
   'https?://\S*spotdown\S*',
   '\[?\s*spotdownloader\.com\s*\]?',
@@ -26,3 +31,68 @@ free_fields = [
 
 # Caracteres que se recortan de los extremos del texto limpio.
 trim_chars = " ._-"
+
+[watermarks]
+# Patrones que delatan una marca de agua. Se eliminan al aplicar.
+patterns = [
+  'https?://\S+',
+  '\bwww\.\S+',
+  '\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|me|co|xyz|info|biz|tv|fm|to|cc|link|site|online|app|dev|ru|es|mx|ar|cl|pe|us|uk|de|fr|it|nl|pl|br|pt)\b(?:/\S*)?',
+  '\bdownloaded\s+(?:from|at|via|by)\b[^.;\n]*',
+  '\bripped\s+by\b[^.;\n]*',
+  '\bfree\s+download\b[^.;\n]*',
+  '\b(?:spotdown|spotdownloader|y2mate|ytmp3|mp3juice|ssyoutube|savefrom|convert2mp3|onlinevideoconverter|yt1s|9convert|320ytmp3|flvto|onlymp3|mp3download|youtube-mp3|yt5s)\b[^\s]*',
+]
+
+# Textos o expresiones que nunca deben marcarse (por ejemplo, tu propia web).
+whitelist = []
+
+# Campos donde se buscan textos idénticos repetidos entre archivos.
+frequency_fields = ["comment", "description", "album", "copyright"]
+
+# Número mínimo de archivos con el mismo texto para considerarlo sospechoso.
+min_repeats = 3
+
+[text]
+# Ruido habitual en títulos descargados de plataformas de vídeo.
+noise_patterns = [
+  '\(\s*(?:official\s+)?(?:music\s+)?(?:video|audio)\s*\)',
+  '\[\s*(?:official\s+)?(?:music\s+)?(?:video|audio)\s*\]',
+  '\(\s*(?:official\s+)?(?:lyrics?|letra)\s*(?:video)?\s*\)',
+  '\[\s*(?:official\s+)?(?:lyrics?|letra)\s*(?:video)?\s*\]',
+  '\(\s*(?:full\s*hd|hd|hq|4k|1080p|720p)\s*\)',
+  '\[\s*(?:full\s*hd|hd|hq|4k|1080p|720p)\s*\]',
+  '\b(?:full\s*hd|hd|hq|4k|1080p|720p)\b',
+  '\s*[-–—]\s*(?:official\s+)?(?:music\s+)?(?:video|audio|lyric\s+video|letra)\s*$',
+]
+
+# title, sentence, lower, upper o none.
+casing = "title"
+
+# Palabras que se quedan en minúscula dentro de un título (salvo al principio).
+small_words = [
+  "a",
+  "al",
+  "and",
+  "de",
+  "del",
+  "e",
+  "el",
+  "en",
+  "for",
+  "in",
+  "la",
+  "las",
+  "los",
+  "o",
+  "of",
+  "on",
+  "para",
+  "por",
+  "the",
+  "to",
+  "u",
+  "y",
+]
+
+trim_chars = " ._-–—"

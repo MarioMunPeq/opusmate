@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from opusmate.core.files import AUDIO_EXTENSIONS
+from opusmate.core.formats import OPUS, OutputFormat
 from opusmate.core.tools import find_bundled_tool
 
 FFMPEG_HELP = (
@@ -144,9 +145,10 @@ def convert_file(
     bitrate: int,
     *,
     ffmpeg: Path | str = "ffmpeg",
+    output_format: OutputFormat = OPUS,
     should_cancel: Callable[[], bool] | None = None,
 ) -> ConversionResult:
-    """Convierte ``source`` a Opus en ``destination``.
+    """Convierte ``source`` al formato de salida en ``destination``.
 
     Primero intenta copiar la carátula (si existe) y, si ffmpeg falla, reintenta
     sin vídeo. Escribe en un archivo temporal para no dejar salidas a medias.
@@ -170,7 +172,7 @@ def convert_file(
         "-map_metadata",
         "0",
     ]
-    codec = ["-c:a", "libopus", "-b:a", f"{bitrate}k", "-vbr", "on"]
+    codec = output_format.codec_args(bitrate)
     attempts = [
         (["-map", "0:v?", "-c:v", "copy"], True),
         ([], False),

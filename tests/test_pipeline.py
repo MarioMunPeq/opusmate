@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from opusmate.core.convert import ConversionResult
+from opusmate.core.formats import FLAC, MP3
 from opusmate.core.pipeline import (
     ConversionJob,
     ConversionOptions,
@@ -145,3 +146,28 @@ def test_cancelacion_de_ffmpeg_se_propaga(tmp_path: Path, monkeypatch) -> None:
 
     assert job.status is JobStatus.CANCELLED
     assert job.error == "cancelado"
+
+
+def test_el_formato_de_salida_cambia_la_extension(tmp_path: Path) -> None:
+    root = tmp_path / "music"
+    _touch(root / "tema.mp3")
+
+    mp3_jobs = build_jobs(
+        ConversionOptions(
+            input_path=root,
+            output_dir=tmp_path / "mp3",
+            bitrate=192,
+            output_format=MP3,
+        )
+    )
+    flac_jobs = build_jobs(
+        ConversionOptions(
+            input_path=root,
+            output_dir=tmp_path / "flac",
+            bitrate=192,
+            output_format=FLAC,
+        )
+    )
+
+    assert mp3_jobs[0].destination == tmp_path / "mp3" / "tema.mp3"
+    assert flac_jobs[0].destination == tmp_path / "flac" / "tema.flac"

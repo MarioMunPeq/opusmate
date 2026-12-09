@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import math
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from opusmate.core.convert import find_ffprobe
 from opusmate.core.tags import TrackMetadata, read_metadata
 
 
@@ -71,11 +71,11 @@ def validate_audio(
     pregunta a ffprobe por el formato, sin decodificar.
     """
     if not deep:
-        ffprobe = shutil.which("ffprobe")
+        ffprobe = find_ffprobe()
         if ffprobe is None:
             return False, "ffprobe no está disponible para el análisis rápido"
         command = [
-            ffprobe,
+            str(ffprobe),
             "-v",
             "error",
             "-show_entries",
@@ -121,7 +121,7 @@ def scan_audio(
     deep: bool = True,
 ) -> list[ScanEntry]:
     """Analiza los archivos y devuelve metadatos, duración y estado."""
-    ffprobe = shutil.which("ffprobe")
+    ffprobe = find_ffprobe()
     entries: list[ScanEntry] = []
     for path in paths:
         duration = probe_duration(path, ffprobe) if ffprobe else None

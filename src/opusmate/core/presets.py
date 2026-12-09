@@ -1,49 +1,63 @@
-"""Perfiles de calidad para la conversión a Opus."""
+"""Calidades de conversión: bitrates fijos y modo personalizado."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-# Bitrate histórico del script original. Se usa cuando no se indica preset ni
-# bitrate manual.
+# Bitrates que se ofrecen como preset. El valor por defecto es 128 kbps.
 DEFAULT_BITRATE = 128
+QUALITY_PRESETS: tuple[int, ...] = (64, 96, 128, 160, 192, 256)
+CUSTOM_PRESET = "personalizado"
+PRESETS: dict[str, int] = {str(kbps): kbps for kbps in QUALITY_PRESETS}
+PRESET_CHOICES: tuple[str, ...] = (*PRESETS, CUSTOM_PRESET)
 
+_CUSTOM_ALIASES = {CUSTOM_PRESET, "custom"}
 
-@dataclass(frozen=True)
-class Preset:
-    """Preset de conversión con su bitrate en kbps."""
-
-    name: str
-    kbps: int
-    description: str
-
-
-PRESETS: dict[str, Preset] = {
-    "movil": Preset("movil", 96, "Buen equilibrio para el móvil y auriculares normales."),
-    "calidad": Preset("calidad", 160, "Más margen para equipos decentes; archivos algo mayores."),
-    "ahorro": Preset("ahorro", 64, "Archivos pequeños para podcasts o almacenamiento limitado."),
+# Nombres históricos que aún usa la interfaz gráfica. La CLI solo anuncia los
+# presets numéricos, pero se mantienen para no romper versiones anteriores.
+_LEGACY_PRESETS: dict[str, int] = {
+    "ahorro": 64,
+    "movil": 96,
+    "calidad": 160,
 }
 
 
-def resolve_bitrate(preset: str | None = None, kbps: int | None = None) -> int:
+def _normalize_preset(preset: str | int | None) -> str | None:
+    if preset is None:
+        return None
+    return str(preset).strip().lower()
+
+
+def resolve_bitrate(preset: str | int | None = None, kbps: int | None = None) -> int:
     """Resuelve el bitrate final a partir de un preset y/o un valor manual.
 
-    ``--kbps`` tiene prioridad, pero no se permite combinarlo con ``--preset``
-    para evitar configuraciones ambiguas.
+    - Un preset numérico (``64``...``256``) o su nombre como texto.
+    - ``personalizado`` exige ``--kbps``.
+    - Sin preset ni bitrate se usa 128 kbps.
     """
-    if preset is not None and kbps is not None:
-        raise ValueError("Usa --preset o --kbps, pero no ambos a la vez")
+    name = _normalize_preset(preset)
 
-    if kbps is not None:
+    if name in _CUSTOM_ALIASES:
+        if kbps is None:
+            raise ValueError("El preset personalizado necesita --kbps")
         if kbps <= 0:
             raise ValueError("El bitrate debe ser mayor que 0")
         return kbps
 
-    if preset is None:
-        return DEFAULT_BITRATE
+    if name is not None and name in PRESETS:
+        if kbps is not None:
+            raise ValueError("Usa un preset o --kbps, pero no ambos a la vez")
+        return PRESETS[name]
 
-    try:
-        return PRESETS[preset.lower()].kbps
-    except KeyError as exc:
-        available = ", ".join(PRESETS)
-        raise ValueError(f"Preset desconocido {preset!r}. Disponibles: {available}") from exc
+    if name is not None and name in _LEGACY_PRESETS:
+        if kbps is not None:
+            raise ValueError("Usa un preset o --kbps, pero no ambos a la vez")
+        return _LEGACY_PRESETS[name]
+
+    if name is not None:
+        available = ", ".join(PRESET_CHOICES)
+        raise ValueError(f"Preset desconocido {preset!r}. Disponibles: {available}")
+
+    if kbps is None:
+        return DEFAULT_BITRATE
+    if kbps <= 0:
+        raise ValueError("El bitrate debe ser mayor que 0")
+    return kbps

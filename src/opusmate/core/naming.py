@@ -82,12 +82,14 @@ def build_destination(
     output_dir: Path,
     template: str = DEFAULT_TEMPLATE,
     rules: CleanupRules | None = None,
+    *,
+    extension: str = ".opus",
 ) -> Path:
     """Calcula la ruta de salida conservando las subcarpetas de ``input_root``."""
     metadata = _read_metadata(source)
     relative = source.relative_to(input_root)
     name = render_filename(template, metadata, source, rules)
-    return output_dir / relative.parent / f"{name}.opus"
+    return output_dir / relative.parent / f"{name}{extension}"
 
 
 def _read_metadata(source: Path) -> TrackMetadata:

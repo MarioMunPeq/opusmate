@@ -45,6 +45,7 @@ DEFAULT_FREE_FIELDS: frozenset[str] = frozenset(
 DEFAULT_TRIM_CHARS = " ._-"
 
 _TOP_LEVEL_KEYS = {"patterns", "free_fields", "trim_chars"}
+_ALLOWED_SECTIONS = {"cleanup", "watermarks", "text"}
 
 
 @dataclass(frozen=True)
@@ -76,13 +77,21 @@ class CleanupRules:
     def from_dict(cls, data: Mapping[str, Any]) -> CleanupRules:
         """Construye reglas a partir de un diccionario ya parseado.
 
-        Se acepta tanto un TOML plano como uno con sección ``[cleanup]``.
+        Se acepta tanto un TOML plano como uno con sección ``[cleanup]``. Un
+        archivo combinado puede incluir además ``[watermarks]`` y ``[text]``.
         """
-        values: Mapping[str, Any] = data.get("cleanup", data)
-        unknown = set(values) - _TOP_LEVEL_KEYS
-        if unknown:
-            names = ", ".join(sorted(unknown))
-            raise ValueError(f"Claves desconocidas en las reglas: {names}")
+        if "cleanup" in data:
+            values: Mapping[str, Any] = data["cleanup"]
+            unknown = set(values) - _TOP_LEVEL_KEYS
+            if unknown:
+                names = ", ".join(sorted(unknown))
+                raise ValueError(f"Claves desconocidas en las reglas: {names}")
+        else:
+            values = data
+            unknown = set(values) - _TOP_LEVEL_KEYS - _ALLOWED_SECTIONS
+            if unknown:
+                names = ", ".join(sorted(unknown))
+                raise ValueError(f"Claves desconocidas en las reglas: {names}")
 
         raw_patterns = values.get("patterns", DEFAULT_PATTERNS)
         if isinstance(raw_patterns, str) or not isinstance(raw_patterns, Sequence):

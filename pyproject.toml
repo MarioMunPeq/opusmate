@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "opusmate"
 version = "0.1.0"
-description = "Convierte tu música a Opus, limpia tags y normaliza volumen con ffmpeg, mutagen y rsgain."
+description = "Convierte tu música a Opus, MP3, AAC o FLAC, limpia tags y normaliza volumen con ffmpeg, mutagen y rsgain."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"

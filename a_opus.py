@@ -10,6 +10,7 @@ Uso: pon este script junto a las canciones y ejecuta:   python a_opus.py
 Requisitos: ffmpeg en el PATH, pip install mutagen,
             rsgain (carpeta Documents\\rsgain-3.8-win64, en el PATH, o con --rsgain RUTA)
 """
+
 import argparse
 import base64
 import io
@@ -73,13 +74,25 @@ def nombre_final(p: Path) -> str:
 
 
 def convertir(src: Path, out: Path, kbps: int) -> bool:
-    base = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-map", "0:a", "-map_metadata", "0"]
+    base = [
+        "ffmpeg",
+        "-y",
+        "-loglevel",
+        "error",
+        "-i",
+        str(src),
+        "-map",
+        "0:a",
+        "-map_metadata",
+        "0",
+    ]
     codec = ["-c:a", "libopus", "-b:a", f"{kbps}k", "-vbr", "on"]
     intentos = [["-map", "0:v?", "-c:v", "copy"], []]  # con carátula; si falla, sin ella
     for i, extra in enumerate(intentos):
         ultimo = i == len(intentos) - 1
-        r = subprocess.run(base + extra + codec + [str(out)],
-                           stderr=None if ultimo else subprocess.DEVNULL)
+        r = subprocess.run(
+            base + extra + codec + [str(out)], stderr=None if ultimo else subprocess.DEVNULL
+        )
         if r.returncode == 0:
             return True
     if out.exists():
@@ -119,6 +132,7 @@ def poner_caratula(out: Path, data: bytes, mime: str):
         pic.data, pic.mime, pic.type, pic.desc = data, mime, 3, ""
         try:
             from PIL import Image
+
             with Image.open(io.BytesIO(data)) as img:
                 pic.width, pic.height = img.size
                 pic.depth = 24
@@ -208,8 +222,10 @@ def main():
         print("\nNormalizando volumen...")
         subprocess.run([exe, "easy", "-p", "no_album", "-S", "-m", "4", str(salida)])
     else:
-        print("\nNo encuentro rsgain: las canciones están convertidas pero SIN normalizar.\n"
-              "Pon rsgain en el PATH o usa:  python a_opus.py --rsgain C:\\ruta\\rsgain.exe")
+        print(
+            "\nNo encuentro rsgain: las canciones están convertidas pero SIN normalizar.\n"
+            "Pon rsgain en el PATH o usa:  python a_opus.py --rsgain C:\\ruta\\rsgain.exe"
+        )
     print(f"\nListo: {nuevas} canciones en {salida}")
 
 

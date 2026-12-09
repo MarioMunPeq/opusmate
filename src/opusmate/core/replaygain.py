@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from opusmate.core.convert import ToolInfo
+from opusmate.core.files import SUPPORTED_EXTENSIONS, iter_audio_files
 from opusmate.core.tools import find_bundled_tool
 
 RSGAIN_HELP = (
@@ -15,11 +16,22 @@ RSGAIN_HELP = (
     "Descárgalo en https://github.com/complexlogic/rsgain/releases"
 )
 
-# Equivalente a la pista del preset ``no_album`` de rsgain: escribir tags,
-# objetivo -18 LUFS, protección de clipping y saltar archivos ya normalizados.
-CUSTOM_OPTIONS = ["custom", "-s", "i", "-l", "-18", "-c", "p", "-m", "0", "-S", "-q"]
+# Objetivo de volumen recomendado por rsgain y por el script original.
+DEFAULT_TARGET_LUFS = -18.0
+MIN_TARGET_LUFS = -30.0
+MAX_TARGET_LUFS = -5.0
+
 # Evita superar el límite de longitud de línea de comandos en Windows.
 BATCH_SIZE = 100
+
+
+def validate_target_lufs(target_lufs: float) -> float:
+    """Comprueba que el objetivo LUFS está en el rango que acepta rsgain."""
+    if not MIN_TARGET_LUFS <= target_lufs <= MAX_TARGET_LUFS:
+        raise ValueError(
+            f"El objetivo debe estar entre {MIN_TARGET_LUFS:g} y {MAX_TARGET_LUFS:g} LUFS"
+        )
+    return target_lufs
 
 
 @dataclass(frozen=True)
@@ -93,30 +105,67 @@ def check_rsgain(explicit: Path | str | None = None) -> ToolInfo:
     )
 
 
-def build_commands(paths: list[Path], executable: Path | str) -> list[list[str]]:
+def _custom_options(target_lufs: float) -> list[str]:
+    return [
+        "custom",
+        "-s",
+        "i",
+        "-l",
+        f"{target_lufs:g}",
+        "-c",
+        "p",
+        "-m",
+        "0",
+        "-S",
+        "-q",
+    ]
+
+
+def build_commands(
+    paths: list[Path],
+    executable: Path | str,
+    *,
+    target_lufs: float = DEFAULT_TARGET_LUFS,
+) -> list[list[str]]:
     """Construye los comandos de rsgain según lo que se le pase.
 
-    ``easy`` solo acepta una carpeta; para una lista de archivos se usa
-    ``custom`` (el modo por pista del preset ``no_album``), en lotes.
+    ``easy`` solo acepta una carpeta y no permite cambiar el objetivo LUFS. Para
+    archivos sueltos (o para un objetivo distinto) se usa ``custom`` en lotes.
     """
+    validate_target_lufs(target_lufs)
     if len(paths) == 1 and paths[0].is_dir():
-        return [
-            [
-                str(executable),
-                "easy",
-                "-p",
-                "no_album",
-                "-S",
-                "-q",
-                "-m",
-                "4",
-                str(paths[0]),
+        if target_lufs == DEFAULT_TARGET_LUFS:
+            return [
+                [
+                    str(executable),
+                    "easy",
+                    "-p",
+                    "no_album",
+                    "-S",
+                    "-q",
+                    "-m",
+                    "4",
+                    str(paths[0]),
+                ]
             ]
-        ]
+        paths = iter_audio_files(paths[0], recursive=True, extensions=SUPPORTED_EXTENSIONS)
+    elif any(path.is_dir() for path in paths):
+        expanded: list[Path] = []
+        for path in paths:
+            if path.is_dir():
+                expanded.extend(
+                    iter_audio_files(path, recursive=True, extensions=SUPPORTED_EXTENSIONS)
+                )
+            else:
+                expanded.append(path)
+        paths = expanded
 
     files = [str(path) for path in paths]
+    if not files:
+        return []
+    options = _custom_options(target_lufs)
     return [
-        [str(executable), *CUSTOM_OPTIONS, *files[index : index + BATCH_SIZE]]
+        [str(executable), *options, *files[index : index + BATCH_SIZE]]
         for index in range(0, len(files), BATCH_SIZE)
     ]
 
@@ -126,6 +175,7 @@ def normalize_files(
     executable: Path | str,
     *,
     dry_run: bool = False,
+    target_lufs: float = DEFAULT_TARGET_LUFS,
 ) -> NormalizeResult:
     """Aplica ReplayGain a una carpeta o a una lista de archivos.
 
@@ -133,8 +183,9 @@ def normalize_files(
       4 hilos), igual que el script original.
     - Una lista de archivos se procesa con ``rsgain custom`` en modo pista.
     - En ambos casos se saltan los archivos que ya tengan ReplayGain.
+    - ``target_lufs`` permite cambiar el objetivo de volumen.
     """
-    commands = build_commands(paths, executable)
+    commands = build_commands(paths, executable, target_lufs=target_lufs)
     if dry_run or not commands:
         return NormalizeResult(success=True, commands=commands)
 

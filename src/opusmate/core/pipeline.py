@@ -12,6 +12,7 @@ from pathlib import Path
 from opusmate.core.convert import ConversionResult, convert_file
 from opusmate.core.covers import copy_cover
 from opusmate.core.files import iter_audio_files
+from opusmate.core.formats import OPUS, OutputFormat
 from opusmate.core.naming import DEFAULT_TEMPLATE, build_destination
 from opusmate.core.tags import CleanupRules, clean_tags
 
@@ -47,6 +48,7 @@ class ConversionOptions:
     input_path: Path
     output_dir: Path
     bitrate: int
+    output_format: OutputFormat = OPUS
     template: str = DEFAULT_TEMPLATE
     rules: CleanupRules = field(default_factory=CleanupRules.default)
     recursive: bool = True
@@ -115,6 +117,7 @@ def build_jobs(
                 options.output_dir,
                 template=options.template,
                 rules=options.rules,
+                extension=options.output_format.extension,
             )
 
             # Dos archivos con el mismo artista/título en la misma carpeta no
@@ -151,6 +154,7 @@ def _process_job(
             job.destination,
             options.bitrate,
             ffmpeg=options.ffmpeg,
+            output_format=options.output_format,
             should_cancel=should_cancel,
         )
         if not result.success:

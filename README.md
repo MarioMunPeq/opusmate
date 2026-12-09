@@ -1,8 +1,8 @@
 # opusmate
 
-Convierte tu música a **Opus** con `ffmpeg`, limpia las marcas que dejan webs
-como spotdown o y2mate con `mutagen` y normaliza el volumen con `rsgain`
-(ReplayGain). Los originales no se tocan.
+Convierte tu música a **Opus, MP3, AAC o FLAC** con `ffmpeg`, limpia las
+marcas que dejan webs como spotdown o y2mate con `mutagen` y normaliza el
+volumen con `rsgain` (ReplayGain). Los originales no se tocan.
 
 Nació como un script suelto (`a_opus.py`) y ahora es un paquete instalable con
 una CLI basada en `typer` + `rich` y una interfaz gráfica opcional
@@ -11,16 +11,31 @@ terminal, para poder reutilizarla desde la GUI, un servidor o un script.
 
 ## Características
 
-- Conversión de `mp3`, `m4a`, `flac`, `wav`, `ogg`, `wma` y `aac` a Opus VBR.
+- Conversión de `mp3`, `m4a`, `flac`, `wav`, `ogg`, `wma` y `aac` a **Opus,
+  MP3, AAC o FLAC**.
 - Conversión **en paralelo** (`--jobs`).
-- Presets de calidad (`movil`, `calidad`, `ahorro`) o bitrate manual (`--kbps`).
+- Presets numéricos (`64`, `96`, `128`, `160`, `192`, `256` kbps) o bitrate
+  manual con `--kbps` / preset `personalizado`.
 - **Búsqueda recursiva** conservando la estructura de subcarpetas en la salida.
 - Limpieza de tags configurable mediante un archivo **TOML**; las reglas de
   spotdown/y2mate vienen incluidas por defecto.
+- **Detección de marcas de agua** por patrones (URLs, dominios, webs de
+  descarga) y por textos repetidos en muchos archivos, con lista blanca.
+- **Edición de metadatos en lote**: artista, álbum, género, año, pista,
+  autorrelleno desde el nombre, renombrado desde los tags, normalización de
+  mayúsculas/espacios y eliminación de ruido como `(Official Video)` o `[Lyrics]`.
+- **Carátulas**: extraer, incrustar, borrar, redimensionar/comprimir y buscar
+  online con MusicBrainz + Cover Art Archive (sin API key).
+- **Duplicados**: agrupa por tags, nombre, duración, hash o huella acústica
+  (chromaprint) y propone conservar el de mejor calidad. Nunca borra: mueve a
+  una carpeta `duplicados` o a la papelera.
+- **Organización** en `Artista/Álbum`, listas **M3U/M3U8**, informes **JSON/CSV**,
+  copias de seguridad con deshacer, configuración persistente y objetivo LUFS
+  configurable.
 - Renombrado con plantilla, por ejemplo `{artist} - {title}`.
-- Copia de la carátula incrustada del archivo original.
-- **`--dry-run`** para ver qué haría sin escribir nada.
-- Salta los archivos que ya tienen su `.opus` y marca como fallidos los que
+- Copia la carátula incrustada del archivo original.
+- **`--dry-run`** en todos los comandos que modifican archivos.
+- Salta los archivos que ya tienen su salida y marca como fallidos los que
   ffmpeg no puede leer (posibles archivos corruptos).
 - Comprobación de `ffmpeg` y `rsgain` al arrancar, con mensajes de ayuda.
 - Barra de progreso y tabla resumen en la terminal.
@@ -121,17 +136,25 @@ con **Abrir carpeta**.
 # Toda la carpeta (y subcarpetas) a la carpeta "opus" de la entrada
 opusmate convert "D:\Musica"
 
-# Elegir salida y preset
-opusmate convert "D:\Musica" -o "D:\Musica\Opus" --preset movil
+# Elegir salida y calidad
+opusmate convert "D:\Musica" -o "D:\Musica\Opus" --preset 160
 
-# Bitrate manual y 6 conversiones en paralelo
-opusmate convert "D:\Musica" --kbps 192 --jobs 6
+# Convertir a MP3, AAC (.m4a) o FLAC sin pérdida
+opusmate convert "D:\Musica" --format mp3 --preset 192
+opusmate convert "D:\Musica" --format aac --preset 128
+opusmate convert "D:\Musica" --format flac
+
+# Bitrate manual: usa el preset "personalizado"
+opusmate convert "D:\Musica" --preset personalizado --kbps 200 --jobs 6
 
 # Simular sin escribir nada
-opusmate convert "D:\Musica" --preset calidad --dry-run
+opusmate convert "D:\Musica" --preset 128 --dry-run
 
 # Sin normalizar / sin limpiar tags / sin carátulas
 opusmate convert album --no-normalize --no-clean --no-covers
+
+# Objetivo de volumen distinto y informe del lote
+opusmate convert album --target-lufs -16 --report conversion.json
 
 # Plantilla de nombre personalizada
 opusmate convert album --template "{track}. {artist} - {title}"
@@ -181,15 +204,167 @@ opusmate scan "D:\Musica"
 opusmate scan "D:\Musica" --quick
 ```
 
+### Detectar y limpiar marcas de agua
+
+```powershell
+# Solo analiza: muestra (archivo, campo, texto) y no modifica nada
+opusmate watermarks "D:\Musica"
+
+# Limpia tags y nombres después de confirmar
+opusmate watermarks "D:\Musica" --apply
+
+# Sin preguntar, sin tocar nombres y guardando copia
+opusmate watermarks "D:\Musica" --apply --yes --no-filenames --backup
+
+# Ajustar el umbral de textos repetidos y guardar el análisis
+opusmate watermarks "D:\Musica" --min-repeats 5 --report marcas.csv
+```
+
+Se combinan dos estrategias: expresiones regulares para URLs, dominios,
+`www.`, frases como `downloaded from`, `ripped by` o `free download`, y nombres
+conocidos de webs de descarga; además, un texto idéntico que aparece en varios
+archivos en campos como `comment`, `description` o `album` se marca como
+sospechoso. La lista blanca y los patrones se configuran en el TOML (ver más
+abajo). Sin `--apply` el comando es solo un análisis.
+
+### Metadatos en lote
+
+```powershell
+# Cambiar los mismos campos en varios archivos
+opusmate meta edit "D:\Musica" --artist "Nuevo Artista" --album "Álbum" --year 1999
+
+# Vaciar campos concretos
+opusmate meta edit album --clear comment --clear encoder
+
+# Rellenar los tags que falten desde el nombre "Artista - Tema.mp3"
+opusmate meta autofill "D:\Musica"
+
+# Renombrar los archivos usando sus tags
+opusmate meta rename "D:\Musica" --template "{track}. {artist} - {title}"
+
+# Quitar (Official Video), [Lyrics], HD, espacios dobles y normalizar mayúsculas
+opusmate meta normalize "D:\Musica" --fields artist,title,album --dry-run
+
+# Listar archivos con tags incompletos (sale con código 1 si hay alguno)
+opusmate meta incomplete "D:\Musica" --require artist,title,album
+
+# Eliminar comentarios, encoder, URLs y otros campos innecesarios
+opusmate meta prune "D:\Musica"
+```
+
+Los comandos que escriben aceptan `--dry-run`, `--backup` y `--report`. Las
+reglas de texto (patrones de ruido, estilo de mayúsculas y palabras pequeñas)
+se pueden personalizar con `--rules`.
+
+### Carátulas
+
+```powershell
+# Extraer las carátulas incrustadas a <entrada>/covers
+opusmate covers extract "D:\Musica"
+
+# Extraer redimensionando a 600 px
+opusmate covers extract album --max-px 600 --quality 85
+
+# Incrustar una imagen en un archivo o carpeta
+opusmate covers embed album --image portada.jpg --replace
+
+# Borrar, redimensionar o recomprimir las carátulas existentes
+opusmate covers remove album
+opusmate covers resize album --max-px 600 --quality 85
+
+# Listar los archivos sin carátula (o guardarlo en un informe)
+opusmate covers missing "D:\Musica" --report sin_caratulas.csv
+
+# Buscar online solo donde falte carátula (MusicBrainz + Cover Art Archive)
+opusmate covers fetch "D:\Musica" --only-missing
+```
+
+`covers fetch` no necesita API key. El redimensionado usa Pillow; si no está
+instalado, el comando lo explica y el resto de operaciones siguen funcionando.
+
+### Duplicados
+
+```powershell
+# Analizar por tags (artista + título)
+opusmate dupes "D:\Musica"
+
+# Otros criterios
+opusmate dupes "D:\Musica" --by name
+opusmate dupes "D:\Musica" --by duration --duration-tolerance 2
+opusmate dupes "D:\Musica" --by hash
+opusmate dupes "D:\Musica" --by fingerprint   # requiere fpcalc (chromaprint)
+
+# Mover los duplicados a <entrada>/duplicados después de confirmar
+opusmate dupes "D:\Musica" --apply
+
+# Elegir otra carpeta o enviarlos a la papelera (requiere send2trash)
+opusmate dupes "D:\Musica" --apply --dest "D:\Duplicados"
+opusmate dupes "D:\Musica" --apply --trash --yes
+```
+
+El comando propone conservar el archivo de mayor calidad (sin pérdida > mayor
+bitrate > mayor tamaño) y **nunca borra directamente**: mueve el resto a una
+carpeta o a la papelera del sistema.
+
+### Organizar y crear listas
+
+```powershell
+# Copiar a Artista/Álbum/Tema (o --move para mover)
+opusmate organize "D:\Descargas" --output "D:\Biblioteca"
+
+# Plantilla con carpetas
+opusmate organize "D:\Descargas" -o "D:\Biblioteca" --template "{artist}/{album}/{track} - {title}"
+
+# Crear una lista M3U (o M3U8 extendida con #EXTINF)
+opusmate playlist "D:\Biblioteca\Artista\Álbum"
+opusmate playlist "D:\Biblioteca" -o biblioteca.m3u --extended
+```
+
+### Informes, copias y configuración
+
+Casi todos los comandos aceptan `--report informe.json` o `--report informe.csv`
+para guardar el resultado. Los comandos que modifican archivos aceptan
+`--backup` para crear una copia antes de tocar nada:
+
+```powershell
+opusmate backups                       # lista las copias disponibles
+opusmate restore "C:\...\backups\20260101-120000-meta-normalize"
+opusmate restore <copia> --dry-run     # ver qué se restauraría
+```
+
+La configuración persistente se guarda en `%APPDATA%\opusmate\config.toml`
+(o en `OPUSMATE_CONFIG`, o en `XDG_CONFIG_HOME`):
+
+```powershell
+opusmate config show
+opusmate config path
+opusmate config set bitrate 160
+opusmate config set format mp3
+opusmate config set target_lufs -16
+opusmate config set jobs 4
+opusmate config set output "D:\Musica\Convertido"
+opusmate config reset
+```
+
+Claves disponibles: `bitrate`, `format`, `jobs`, `normalize`, `clean_tags`,
+`copy_covers`, `target_lufs`, `template` y `output`. Las copias de seguridad se
+guardan en `%LOCALAPPDATA%\opusmate\backups` (o en `OPUSMATE_BACKUP_DIR`).
+
 ### Presets
 
-| Preset    | Bitrate | Pensado para                                  |
-|-----------|---------|-----------------------------------------------|
-| `ahorro`  | 64 kbps | Podcasts, audiolibros, almacenamiento limitado |
-| `movil`   | 96 kbps | Móvil, auriculares normales                    |
-| `calidad` | 160 kbps| Equipos decentes, archivos algo más grandes    |
+| Preset | Bitrate | Pensado para                                   |
+|--------|---------|------------------------------------------------|
+| `64`   | 64 kbps | Podcasts, audiolibros, almacenamiento limitado |
+| `96`   | 96 kbps | Móvil, auriculares normales                    |
+| `128`  | 128 kbps| Valor por defecto                              |
+| `160`  | 160 kbps| Equipos decentes, archivos algo más grandes    |
+| `192`  | 192 kbps| Biblioteca de calidad media-alta               |
+| `256`  | 256 kbps| Máxima calidad con pérdida                     |
 
-Sin `--preset` ni `--kbps` se usa el bitrate histórico del script: **128 kbps**.
+Con el preset `personalizado` es obligatorio indicar `--kbps`. No se puede
+combinar un preset numérico con `--kbps`. FLAC es sin pérdida e ignora el
+bitrate. Los nombres históricos `ahorro`, `movil` y `calidad` se aceptan por
+compatibilidad con la interfaz gráfica, pero la CLI muestra solo los numéricos.
 
 ## Windows: aplicación `.exe`
 
@@ -227,12 +402,14 @@ Los binarios descargados (`build/vendor`), el icono generado y el resultado
 ejecución, opusmate busca ffmpeg, ffprobe y rsgain primero dentro del paquete y
 después en el `PATH`.
 
-## Reglas de limpieza (TOML)
+## Reglas TOML (limpieza, marcas de agua y texto)
 
-`opusmate` incluye las reglas de spotdown/y2mate. Puedes copiar
-[`rules.example.toml`](rules.example.toml) y adaptarlo:
+`opusmate` incluye reglas de spotdown/y2mate. Puedes copiar
+[`rules.example.toml`](rules.example.toml) y adaptarlo. Un mismo archivo puede
+combinar las secciones `[cleanup]`, `[watermarks]` y `[text]`:
 
 ```toml
+[cleanup]
 # Expresiones regulares que se eliminan de los tags
 patterns = [
   'https?://\S*spotdown\S*',
@@ -246,23 +423,43 @@ free_fields = ["comment", "comments", "description", "url", "website", "www", "p
 
 # Caracteres que se recortan de los extremos
 trim_chars = " ._-"
+
+[watermarks]
+# Patrones de marcas de agua (URLs, dominios, webs de descarga...)
+patterns = [
+  'https?://\S+',
+  '\bwww\.\S+',
+  '\bdownloaded\s+(?:from|at|via|by)\b[^.;\n]*',
+  '\bripped\s+by\b[^.;\n]*',
+  '\bfree\s+download\b[^.;\n]*',
+]
+# Textos que nunca deben marcarse, aunque encajen con un patrón
+whitelist = ['miweb-permitida\.com']
+# Campos donde buscar textos repetidos entre archivos
+frequency_fields = ["comment", "description", "album"]
+min_repeats = 3
+
+[text]
+# Ruido habitual en títulos de vídeos y descargas
+noise_patterns = [
+  '\(\s*(?:official\s+)?(?:video|audio)\s*\)',
+  '\[\s*(?:official\s+)?(?:lyrics?|letra)\s*\]',
+  '\b(?:full\s*hd|hd|hq|4k|1080p|720p)\b',
+]
+# title, sentence, lower, upper o none
+casing = "title"
+small_words = ["de", "del", "la", "las", "los", "y", "of", "the"]
+trim_chars = " ._-–—"
 ```
 
-También se acepta una sección `[cleanup]` con las mismas claves:
-
-```toml
-[cleanup]
-patterns = ['\[PROMO\]']
-free_fields = ["comment"]
-```
-
-Las expresiones se aplican sin distinguir mayúsculas/minúsculas. Los campos que
-no están en `free_fields` se conservan intactos si quedan vacíos, para no
-perder información.
+También se acepta un TOML plano con las claves de limpieza en la raíz, sin
+sección `[cleanup]`. Las expresiones se aplican sin distinguir mayúsculas y
+minúsculas. Los campos que no están en `free_fields` se conservan intactos si
+quedan vacíos, para no perder información.
 
 ## Plantillas de nombre
 
-Campos disponibles:
+Campos disponibles en `convert` y `meta rename`:
 
 | Campo      | Contenido                          |
 |------------|------------------------------------|
@@ -276,6 +473,10 @@ La plantilla por defecto es `{artist} - {title}`. Si no hay título, se usa el
 nombre original quitando un posible prefijo numérico (`01 - Tema` → `Tema`).
 Los caracteres no válidos para un nombre de archivo se sustituyen o eliminan.
 
+`organize` usa una plantilla de ruta con `/`, por defecto
+`{artist}/{album}/{track} - {title}`, y acepta además `{albumartist}`, `{genre}`,
+`{year}` y `{disc}`.
+
 ## Estructura del proyecto
 
 ```
@@ -283,15 +484,25 @@ src/opusmate/
 ├── cli.py              # CLI con typer + rich
 ├── gui.py              # interfaz gráfica (customtkinter + tkinterdnd2)
 └── core/
+    ├── backup.py       # copias de seguridad y restauración
+    ├── config.py       # configuración persistente en TOML
     ├── convert.py      # ffmpeg y comprobación de herramientas
-    ├── covers.py       # extracción e incrustación de carátulas
+    ├── covers.py       # extracción, incrustación, borrado y búsqueda online
+    ├── duplicates.py   # agrupación y movimiento de duplicados
     ├── files.py        # búsqueda recursiva de audio y salida por defecto
+    ├── formats.py      # Opus, MP3, AAC y FLAC
+    ├── metadata.py     # edición, normalización y auditoría de tags
+    ├── metatags.py     # lectura/escritura de tags entre formatos
     ├── naming.py       # plantillas y nombres seguros
+    ├── organize.py     # organización Artista/Álbum
     ├── pipeline.py     # planificación, cancelación y conversión en paralelo
-    ├── presets.py      # presets de bitrate
-    ├── replaygain.py   # rsgain
+    ├── playlist.py     # listas M3U/M3U8
+    ├── presets.py      # presets numéricos de bitrate
+    ├── replaygain.py   # rsgain y objetivo LUFS
+    ├── report.py       # informes JSON/CSV
     ├── scan.py         # análisis y detección de corrupción
-    ├── tags.py         # lectura de metadatos y limpieza de tags
+    ├── tags.py         # limpieza de tags compatible con versiones previas
+    ├── watermarks.py   # detección de marcas de agua
     └── tools.py        # localización de binarios empaquetados
 build_exe.py            # compila dist/opusmate.exe con PyInstaller
 build_exe.ps1           # atajo de compilación para Windows
