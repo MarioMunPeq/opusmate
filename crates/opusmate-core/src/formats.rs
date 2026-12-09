@@ -26,6 +26,15 @@ impl OutputFormat {
     pub const fn is_lossless(self) -> bool {
         matches!(self, Self::Flac)
     }
+
+    pub const fn ffmpeg_codec(self) -> &'static str {
+        match self {
+            Self::Opus => "libopus",
+            Self::Mp3 => "libmp3lame",
+            Self::Aac => "aac",
+            Self::Flac => "flac",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +72,21 @@ impl AudioFormat {
 
     pub const fn is_lossless(self) -> bool {
         matches!(self, Self::Flac | Self::Wav | Self::Ape | Self::Aiff)
+    }
+
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Mp3 => "mp3",
+            Self::M4a => "m4a",
+            Self::Flac => "flac",
+            Self::Wav => "wav",
+            Self::Ogg => "ogg",
+            Self::Wma => "wma",
+            Self::Aac => "aac",
+            Self::Opus => "opus",
+            Self::Ape => "ape",
+            Self::Aiff => "aiff",
+        }
     }
 }
 

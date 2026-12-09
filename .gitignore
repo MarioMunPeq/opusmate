@@ -1,50 +1,28 @@
-# Byte-compiled / optimized
-__pycache__/
-*.py[cod]
-*$py.class
+# Rust
+/target/
 
-# Distribución / empaquetado
-build/
-dist/
-*.egg-info/
-.eggs/
-wheels/
+# Frontend
+/apps/opusmate-app/node_modules/
+/apps/opusmate-app/dist/
+/apps/opusmate-app/tsconfig.tsbuildinfo
+/apps/opusmate-app/src-tauri/target/
 
-# Entornos virtuales
-.venv/
-venv/
-env/
-ENV/
+# Aplicación local
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+opus/
 
-# Tests y linters
-.pytest_cache/
-.ruff_cache/
-.coverage
-.coverage.*
-htmlcov/
-.tox/
-.nox/
-
-# Editores
+# Editor y sistema operativo
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
-
-# Sistema operativo
 .DS_Store
 Thumbs.db
 desktop.ini
 
-# Binarios descargados para compilar el .exe (no se suben al repo)
-vendor/
-build/vendor/
-*.spec
-
-# Variables de entorno
+# Secretos locales
 .env
 .env.*
-
-# Salidas locales de opusmate (si conviertes dentro del repo)
-opus/

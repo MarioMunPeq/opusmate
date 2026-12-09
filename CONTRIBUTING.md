@@ -1,26 +1,36 @@
-# Contribuir a opusmate
+# Contribuir
 
-1. Instala Python 3.10+ y las dependencias de desarrollo:
+## Requisitos
 
-   ```powershell
-   python -m pip install -e ".[dev]"
-   ```
+- Rust estable (1.85 o posterior).
+- Node.js 22 y npm.
+- FFmpeg en el `PATH` para conversiones y análisis que lo necesiten.
 
-2. Ejecuta las comprobaciones antes de enviar cambios:
+## Preparar el entorno
 
-   ```powershell
-   pytest
-   ruff check .
-   ruff format --check .
-   ```
+```powershell
+cd apps\opusmate-app
+npm ci
+```
 
-3. Añade pruebas focalizadas para cambios de comportamiento. Las pruebas no
-   deben depender de una instalación real de FFmpeg; simula sus procesos o usa
-   fixtures locales.
+## Comprobaciones
 
-Mantén la lógica reutilizable en `src/opusmate/core/`, sin importar `cli` ni
-`gui`. Escribe la interfaz en español y describe claramente cualquier cambio
-que afecte a opciones, formatos o comportamiento existente en el CLI.
+Desde la raíz del repositorio:
 
-Abre un pull request con un resumen, las pruebas ejecutadas y, para cambios de
-interfaz, una captura o GIF.
+```powershell
+cargo fmt --all -- --check
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+Desde `apps\opusmate-app`:
+
+```powershell
+npm run lint
+npm run build
+```
+
+Las pruebas Rust deben usar fixtures pequeñas o mocks y no depender de FFmpeg
+instalado. Mantén la lógica de negocio en `opusmate-core`, sin dependencias de
+Tauri; CLI y escritorio son capas consumidoras. Los textos visibles para el
+usuario deben estar en español.

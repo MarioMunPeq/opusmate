@@ -1,10 +1,8 @@
-# Reglas de opusmate: limpieza de tags, marcas de agua y normalización de texto.
+# Reglas de limpieza de metadatos, marcas de agua y normalización.
 #
-# Uso:
-#   opusmate clean "D:\Musica\Opus" --rules rules.example.toml
-#   opusmate convert "D:\Musica" --rules rules.example.toml
-#   opusmate watermarks "D:\Musica" --rules rules.example.toml
-#   opusmate meta normalize "D:\Musica" --rules rules.example.toml
+# Ejemplos:
+#   opusmate-cli watermarks clean "D:\Musica" --rules rules.example.toml --dry-run
+#   opusmate-cli metadata normalize "D:\Musica" --fields title,album --rules rules.example.toml --dry-run
 #
 # Un mismo archivo puede combinar las secciones [cleanup], [watermarks] y
 # [text]. Las expresiones se aplican sin distinguir mayúsculas/minúsculas.

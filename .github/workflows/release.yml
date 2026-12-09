@@ -1,0 +1,36 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows NSIS installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/opusmate-app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Instalar frontend y CLI de Tauri
+        working-directory: apps/opusmate-app
+        run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/opusmate-app
+          tagName: ${{ github.ref_name }}
+          releaseName: OpusMate ${{ github.ref_name }}
+          releaseBody: Instalador de OpusMate para Windows.
+          releaseDraft: true
+          prerelease: false
+          args: --bundles nsis

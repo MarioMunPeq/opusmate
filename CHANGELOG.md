@@ -1,15 +1,17 @@
 # Changelog
 
-Los cambios importantes de opusmate se documentan aquí.
+## 0.2.0
 
-## [0.1.0] - 2026-12-09
+- Reescritura del núcleo como crate Rust independiente, con CLI y app Tauri 2.
+- Conversión a Opus, MP3, AAC y FLAC; límite de bitrate, modo automático y
+  detección espectral de posibles fuentes con pérdida.
+- Biblioteca SQLite incremental, metadatos, carátulas, marcas de agua,
+  duplicados recuperables, playlists, organización, división CUE, informes y
+  copias de seguridad.
+- Normalización R128 con ganancia Q7.8 en OpusHead.
+- Interfaz React/TypeScript inicial y tareas Tauri fuera del hilo de UI.
+- CI para Rust y frontend; flujo de publicación de instalador NSIS en Windows.
 
-- Conversión a Opus, MP3, AAC y FLAC con límites de bitrate y modo automático.
-- Detección espectral de posibles archivos FLAC/WAV con pérdida previa.
-- Comparación de archivos y bibliotecas, análisis de loudness/espectro y clips
-  A/B sincronizados.
-- División de álbumes CUE, biblioteca SQLite incremental y normalización R128.
-- Herramientas de metadatos, carátulas, marcas de agua y duplicados.
-- Interfaz gráfica con ocho secciones, análisis/aplicación, confirmación,
-  deshacer y tareas en segundo plano.
-- Compilación Windows con PyInstaller y CI con pytest y Ruff.
+## 0.1.0
+
+- Versión inicial de OpusMate.

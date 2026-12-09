@@ -57,14 +57,15 @@ pub fn plan_bitrate(
     };
 
     let mut warning_es = None;
-    if !output_is_lossless
-        && let Some(source) = source_kbps
-        && bitrate_kbps > source
-    {
-        warning_es = Some(format!(
-            "El original es de {source} kbps; se limita la salida para no superar su bitrate."
-        ));
-        bitrate_kbps = source;
+    if !output_is_lossless && !source_is_lossless {
+        if let Some(source) = source_kbps {
+            if bitrate_kbps > source {
+                warning_es = Some(format!(
+                    "El original es de {source} kbps; se limita la salida para no superar su bitrate."
+                ));
+                bitrate_kbps = source;
+            }
+        }
     }
 
     Ok(BitratePlan {
@@ -99,6 +100,13 @@ mod tests {
     fn lossless_output_does_not_apply_a_bitrate_limit() {
         let plan = plan_bitrate(BitrateChoice::Preset(256), Some(128), false, true).unwrap();
         assert_eq!(plan.bitrate_kbps, 256);
+        assert!(plan.warning_es.is_none());
+    }
+
+    #[test]
+    fn lossless_sources_do_not_use_a_file_size_bitrate_as_a_cap() {
+        let plan = plan_bitrate(BitrateChoice::Preset(192), Some(900), true, false).unwrap();
+        assert_eq!(plan.bitrate_kbps, 192);
         assert!(plan.warning_es.is_none());
     }
 

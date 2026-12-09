@@ -1,0 +1,14 @@
+[package]
+name = "opusmate-app"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+opusmate-core = { path = "../../../crates/opusmate-core" }
+serde = { workspace = true }
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
