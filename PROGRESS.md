@@ -47,9 +47,18 @@ de reglas.
 |---|---|---|
 | 0. Auditoría | Hecha | Auditados módulos, tests, README y reglas. Se identificaron 32 módulos y 31 archivos de tests anteriores. |
 | 1. Núcleo + CLI | Hecha | Funciones de la matriz disponibles en core y CLI. Última validación: 70 tests core + 5 CLI; clippy estricto y fmt correctos. |
-| 2. Comandos Tauri | Parcial | Escaneo/listado/estadísticas y conversión individual usan `spawn_blocking`; evento de inicio/fin y cancelación de FFmpeg. Falta progreso detallado/ETA y ampliar los comandos. |
-| 3. Interfaz React | Parcial | Biblioteca y conversión conectadas; las otras seis secciones siguen como placeholders. Tabla limitada a 500 filas, sin virtualización; faltan A/B, arrastrar/soltar y ajustes integrados. |
-| 4. Limpieza y cierre | Hecha | README, contribución, changelog, CI y workflow NSIS actualizados. Se retiraron código, pruebas y artefactos del legado; build del instalador y smoke test de inicio correctos. |
+| 2. Comandos Tauri | Hecha | Operaciones de herramientas, biblioteca paginada, conversión con cancelación y eventos por archivo; permisos de vista previa limitados a audios seleccionados. |
+| 3. Interfaz React | Parcial | Herramientas del core, biblioteca con paginación/filtros/orden, comparación A/B y ajustes están conectados. Quedan waveform/espectrograma, throughput en vivo y algunos detalles de cobertura visual. |
+| 4. Limpieza y cierre | Hecha | CI/release NSIS, descarga de FFmpeg LGPL al compilar, recurso/licencia empaquetados; instalador reconstruido e inicio verificado. |
+
+### Continuación de interfaz
+
+| Etapa | Estado | Resultado / pendiente |
+|---|---|---|
+| 1. Selección de archivos y carpetas | Hecha | `tauri-plugin-dialog`, análisis recursivo en `opusmate-core`, rutas compartidas entre secciones, recents en almacenamiento local, memoria de salida, carpeta `opus`, contador/tamaño/ignorados, validación de rutas escritas y mostrar resultados en el explorador. |
+| 2. Secciones completas | Parcial | Comparar, marcas de agua, metadatos, carátulas, duplicados, playlists, CUE, organizar, corruptos e informes tienen análisis/aplicación conectados. Faltan miniaturas seleccionables de búsqueda online y waveform/espectrograma; la cola muestra ETA aproximado, no velocidad instantánea. |
+| 3. Pulido | Parcial | Ctrl+K, atajos, tema, guía inicial, toasts, biblioteca virtualizada y navegación accesible implementados. Falta persistir tamaño/posición de ventana y completar revisión de tooltips/teclado en escritorio. |
+| 4. FFmpeg y distribución | Hecha | Se descarga FFmpeg LGPL 8.1 en preparación del build, se empaqueta como recurso con su aviso, se respeta la ruta configurable y existe fallback a PATH. CI/release NSIS configurados; instalador e inicio verificados localmente. |
 
 ## Portado y pendientes
 
@@ -57,16 +66,24 @@ de reglas.
   `[cleanup]`, whitelist y umbral de `[watermarks]`, y normalización de `[text]`.
 - Los tests de Rust usan audio/tag fixtures pequeños y HTTP local simulado; no
   requieren un binario FFmpeg instalado.
+- La selección recursiva del core está cubierta con fixtures temporales para
+  extensiones compatibles, archivos ignorados, deduplicación, acentos, espacios,
+  tamaño total y rutas inexistentes.
 - Se eliminaron la CLI y los scripts de compilación anteriores, el paquete de
   aplicación y sus tests, los entornos/cachés, los artefactos de empaquetado y
   los benchmarks auxiliares.
-- Las funciones del core no están todas expuestas en la app. La paridad de CLI
-  no significa paridad de interfaz.
-- FFmpeg todavía no se distribuye como sidecar; la documentación exige
-  encontrarlo en `PATH`. Antes de redistribuirlo hay que resolver empaquetado y
-  avisos/licencia LGPL/GPL.
-- El instalador NSIS de Windows se compiló y se verificó que el ejecutable
-  iniciado permanece activo. El proceso de prueba se cerró después.
+- Las funciones principales del core están expuestas en la app; la vista
+  comparativa aún no dibuja waveform/espectrograma y la cola no informa
+  throughput instantáneo (el ETA es aproximado por archivos completados).
+- FFmpeg se descarga desde FFmpeg-Builds durante la preparación del build. El
+  binario no se guarda en Git; el instalador incluye `FFMPEG-LICENSE.txt`.
+  Antes de una publicación pública debe verificarse la obligación de
+  distribuir fuentes/avisos para el paquete y sus componentes exactos.
+- El A/B usa el protocolo de recursos con scope vacío al inicio; solo las
+  pistas aceptadas por el selector compartido se autorizan dinámicamente.
+- El instalador NSIS se instaló en una carpeta temporal; se verificaron
+  `ffmpeg.exe -version` y que OpusMate abre y permanece activo. Después se
+  detuvo el proceso y se desinstaló la copia de prueba.
 
 ## Rendimiento local orientativo
 
@@ -83,11 +100,13 @@ domina el tiempo de conversión.
 
 ## Última validación
 
-- `cargo test --workspace`: 70 core + 5 CLI, todo correcto.
+- `cargo test --workspace`: 73 core + 5 CLI + 2 app, todo correcto.
 - `cargo clippy --workspace --all-targets -- -D warnings`: correcto.
 - `cargo fmt --all -- --check`: correcto.
-- `cargo build --release --workspace`: correcto.
-- `npm ci`, `npm run lint` y `npm run build`: correctos con el lockfile actual.
-- `npm run tauri build`: generó el instalador NSIS.
+- `npm run lint` y `npm run build`: correctos.
+- `npm run prepare:ffmpeg`: descargó y validó el binario y aviso LGPL; FFmpeg
+  respondió con su versión n8.1.4.
+- `npm run tauri build`: generó el instalador NSIS de 45.46 MiB con FFmpeg
+  incluido; el instalador se probó instalándolo y arrancando la app.
 - La búsqueda final no encontró fuentes ni referencias a las herramientas de
   desarrollo y empaquetado retiradas.

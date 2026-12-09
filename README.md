@@ -28,13 +28,21 @@ La lógica compartida vive en `opusmate-core`, independiente de Tauri.
 
 - Rust estable 1.85 o posterior.
 - Node.js 22 y npm para la app.
-- FFmpeg en el `PATH` para transcodificar y para algunas tareas de análisis.
+- FFmpeg en el `PATH` para usar la CLI. El instalador de escritorio incluye
+  una compilación LGPL y también permite elegir otro ejecutable en Ajustes.
 - `fpcalc` de Chromaprint es opcional; solo se necesita para búsqueda por
   huella acústica. Si falta, la CLI informa cómo instalarlo.
 
-FFmpeg no se incluye todavía en el instalador. Al redistribuir FFmpeg hay que
-incluir los avisos y licencias correspondientes a la compilación utilizada
-(LGPL o GPL).
+El instalador descarga FFmpeg durante la compilación mediante
+`npm run prepare:ffmpeg`; el binario no se guarda en Git. Se usa el paquete
+Windows x64 LGPL 8.1 de
+[FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases), y
+se incluye su `LICENSE.txt` dentro de los recursos instalados. Antes de
+redistribuir, hay que verificar las obligaciones de avisos, fuentes y
+componentes de esa compilación; incluir el aviso por sí solo no sustituye esas
+obligaciones. Las compilaciones LGPL y GPL tienen condiciones distintas: si se
+sustituye el ejecutable, hay que cumplir y documentar la licencia de esa
+compilación.
 
 ## Compilar y ejecutar
 
@@ -145,6 +153,7 @@ conversión está dominada principalmente por la espera de FFmpeg.
 ## Licencias
 
 OpusMate se distribuye bajo MIT (ver [LICENSE](LICENSE)). FFmpeg y Chromaprint
-son proyectos independientes con sus propias licencias. La distribución de
-FFmpeg puede estar sujeta a LGPL o GPL según cómo se compile; consulta
-[FFmpeg Legal](https://ffmpeg.org/legal.html). No se redistribuye `rsgain`.
+son proyectos independientes. El instalador incorpora FFmpeg LGPL y su aviso
+de licencia; una compilación con opciones GPL requiere cumplir GPL en lugar de
+LGPL. Consulta [FFmpeg Legal](https://ffmpeg.org/legal.html) y el archivo
+`FFMPEG-LICENSE.txt` que acompaña al instalador. No se redistribuye `rsgain`.

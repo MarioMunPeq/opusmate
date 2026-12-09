@@ -18,6 +18,9 @@ pub struct Config {
     pub clean_tags: bool,
     pub copy_covers: bool,
     pub theme: String,
+    pub ffmpeg_path: Option<PathBuf>,
+    pub rules_path: Option<PathBuf>,
+    pub language: String,
 }
 
 impl Default for Config {
@@ -32,6 +35,9 @@ impl Default for Config {
             clean_tags: true,
             copy_covers: true,
             theme: "dark".to_owned(),
+            ffmpeg_path: None,
+            rules_path: None,
+            language: "es".to_owned(),
         }
     }
 }
@@ -64,6 +70,11 @@ impl Config {
                 "Tema no válido: {}.",
                 self.theme
             )));
+        }
+        if self.language != "es" {
+            return Err(CoreError::InvalidInput(
+                "El idioma disponible actualmente es español.".to_owned(),
+            ));
         }
         Ok(())
     }

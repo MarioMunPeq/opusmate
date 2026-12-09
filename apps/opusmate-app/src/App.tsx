@@ -1,20 +1,28 @@
-import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AudioLines,
   ChartNoAxesCombined,
   Disc3,
+  FileAudio2,
   FolderOpen,
   Image,
   Library,
   ListMusic,
+  RotateCcw,
   Search,
   Settings2,
   Shield,
   Tags,
   Trash2,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatBytes, PathField, SelectionPanel, type SelectionSummary } from "./components/SelectionControls";
+import { FeatureWorkbench } from "./components/FeatureWorkbench";
+import { SettingsPanel, type AppSettings } from "./components/SettingsPanel";
 
 type Section =
   | "Convertir"
@@ -28,6 +36,7 @@ type Section =
 
 interface Track {
   path: string;
+  status: string;
   artist: string;
   title: string;
   album: string;
@@ -51,6 +60,35 @@ interface LibraryStats {
   converted: number;
 }
 
+interface PathValidation {
+  exists: boolean;
+  is_file: boolean;
+  is_directory: boolean;
+}
+
+interface Notice {
+  kind: "success" | "error" | "info";
+  text: string;
+}
+
+type TrackSortField = "title" | "artist" | "album";
+
+interface QueueProgress {
+  completed: number;
+  total: number;
+  current: string;
+  startedAt: number;
+}
+
+interface QueueResult {
+  items: { source: string; destination: string; status: string; error?: string | null }[];
+  completed: number;
+  total: number;
+  cancelled: boolean;
+  sourceBytes: number;
+  outputBytes: number;
+}
+
 const sections: { name: Section; icon: typeof AudioLines }[] = [
   { name: "Convertir", icon: AudioLines },
   { name: "Comparar", icon: ChartNoAxesCombined },
@@ -62,25 +100,128 @@ const sections: { name: Section; icon: typeof AudioLines }[] = [
   { name: "Ajustes", icon: Settings2 },
 ];
 
+const descriptions: Record<Section, string> = {
+  Convertir: "Convierte tu música sin sobrescribir los originales.",
+  Comparar: "Compara tamaños y calidad entre originales y conversiones.",
+  Biblioteca: "Explora y analiza tu colección local.",
+  "Marcas de agua": "Detecta textos promocionales y marcas en los metadatos.",
+  Metadatos: "Revisa y organiza etiquetas y nombres de archivo.",
+  Carátulas: "Gestiona imágenes embebidas y busca carátulas.",
+  Duplicados: "Encuentra copias y decide qué conservar.",
+  Ajustes: "Configura calidad, rutas y comportamiento de OpusMate.",
+};
+
 const database = "opusmate-library.sqlite3";
+const audioExtensions = [
+  "aac", "aif", "aiff", "ape", "flac", "m4a", "mp3", "ogg", "opus", "wav", "wma",
+];
+const folderStorageKey = "opusmate.recentFolders";
+const sourceFolderStorageKey = "opusmate.lastSourceFolder";
+const outputStorageKey = "opusmate.outputFolder";
+const sameFolderStorageKey = "opusmate.sameFolder";
+const onboardingStorageKey = "opusmate.seenOnboarding";
+const libraryPageSize = 400;
+const libraryRowHeight = 58;
+const libraryViewportRows = 14;
+const defaultSelection: SelectionSummary = {
+  paths: [],
+  selected_directories: [],
+  valid_files: 0,
+  total_bytes: 0,
+  ignored_files: 0,
+};
+
+function storedFolders(): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(folderStorageKey) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((path): path is string => typeof path === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function parentPath(path: string): string {
+  const index = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  return index > 0 ? path.slice(0, index) : path.slice(0, Math.max(index + 1, 0));
+}
+
+function fileName(path: string): string {
+  const index = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  return path.slice(index + 1);
+}
+
+function getErrorMessage(error: unknown): string {
+  const detail = String(error);
+  const lower = detail.toLocaleLowerCase();
+  if (lower.includes("ffmpeg") && (lower.includes("not found") || lower.includes("no se encontró"))) {
+    return "No se encontró FFmpeg. Instálalo o indica su ubicación en Ajustes.";
+  }
+  if (lower.includes("permission denied") || lower.includes("access is denied")) {
+    return "No se pudo acceder al archivo. Comprueba los permisos y que no esté bloqueado.";
+  }
+  if (lower.includes("no space left") || lower.includes("disk full")) {
+    return "No queda espacio suficiente en el disco. Libera espacio y vuelve a intentarlo.";
+  }
+  return detail;
+}
 
 function App() {
   const [section, setSection] = useState<Section>("Biblioteca");
   const [folder, setFolder] = useState("");
   const [search, setSearch] = useState("");
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [selectedTrackPaths, setSelectedTrackPaths] = useState<string[]>([]);
+  const [libraryFilter, setLibraryFilter] = useState("all");
+  const [sortField, setSortField] = useState<TrackSortField>("title");
+  const [sortAscending, setSortAscending] = useState(true);
+  const [libraryOffset, setLibraryOffset] = useState(0);
+  const [hasMoreTracks, setHasMoreTracks] = useState(false);
+  const [loadingTracks, setLoadingTracks] = useState(false);
+  const [tableScrollTop, setTableScrollTop] = useState(0);
   const [stats, setStats] = useState<LibraryStats | null>(null);
-  const [status, setStatus] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState("");
+  const [commandIndex, setCommandIndex] = useState(0);
+  const [undoAvailable, setUndoAvailable] = useState(false);
+  const [showGuide, setShowGuide] = useState(localStorage.getItem(onboardingStorageKey) !== "true");
   const [busy, setBusy] = useState(false);
   const [convertSource, setConvertSource] = useState("");
-  const [convertDestination, setConvertDestination] = useState("");
+  const [outputFolder, setOutputFolder] = useState(localStorage.getItem(outputStorageKey) ?? "");
+  const [sameFolder, setSameFolder] = useState(localStorage.getItem(sameFolderStorageKey) !== "false");
   const [convertFormat, setConvertFormat] = useState("opus");
-  const [bitrate, setBitrate] = useState(128);
+  const [bitrate, setBitrate] = useState("128");
+  const [customBitrate, setCustomBitrate] = useState(160);
   const [activeJob, setActiveJob] = useState("");
+  const [queueProgress, setQueueProgress] = useState<QueueProgress | null>(null);
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [resultPath, setResultPath] = useState("");
+  const [selection, setSelection] = useState<SelectionSummary>(defaultSelection);
+  const [recentFolders, setRecentFolders] = useState<string[]>(storedFolders);
+  const [selectionBusy, setSelectionBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [pathValidation, setPathValidation] = useState<Record<string, string>>({});
+  const selectionInputs = useRef<string[]>([]);
+  const noticeTimer = useRef<number | undefined>(undefined);
+  const tracksRequestBusy = useRef(false);
+  const tracksRequestId = useRef(0);
+  const commandInput = useRef<HTMLInputElement>(null);
+  const libraryScroll = useRef<HTMLDivElement>(null);
+
+  const applySettings = useCallback((settings: AppSettings) => {
+    setAppSettings(settings);
+    setConvertFormat(settings.format);
+    setBitrate(String(settings.bitrate_kbps));
+    if (settings.output_directory) {
+      setOutputFolder(settings.output_directory);
+      localStorage.setItem(outputStorageKey, settings.output_directory);
+    }
+    document.documentElement.dataset.theme = settings.theme;
+  }, []);
 
   const filteredTracks = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
-    return query
+    const filtered = query
       ? tracks.filter((track) =>
           [track.artist, track.title, track.album, track.path]
             .join(" ")
@@ -88,57 +229,387 @@ function App() {
             .includes(query),
         )
       : tracks;
-  }, [search, tracks]);
+    const matching = filtered.filter((track) => {
+      if (libraryFilter === "cover") return track.has_cover;
+      if (libraryFilter === "no-cover") return !track.has_cover;
+      if (libraryFilter === "warning") return Boolean(track.warning);
+      if (libraryFilter === "converted") return track.status === "converted";
+      return true;
+    });
+    return [...matching].sort((left, right) => {
+      const compared = left[sortField].localeCompare(right[sortField], "es", { sensitivity: "base" });
+      return sortAscending ? compared : -compared;
+    });
+  }, [libraryFilter, search, sortAscending, sortField, tracks]);
+
+  const visibleTrackWindow = useMemo(() => {
+    const start = Math.min(filteredTracks.length, Math.floor(tableScrollTop / libraryRowHeight));
+    const end = Math.min(filteredTracks.length, start + libraryViewportRows);
+    return {
+      start,
+      tracks: filteredTracks.slice(start, end),
+      top: start * libraryRowHeight,
+      bottom: Math.max(0, (filteredTracks.length - end) * libraryRowHeight),
+    };
+  }, [filteredTracks, tableScrollTop]);
+
+  function resetLibraryScroll() {
+    if (libraryScroll.current) libraryScroll.current.scrollTop = 0;
+    setTableScrollTop(0);
+  }
+
+  const announce = useCallback((kind: Notice["kind"], text: string) => {
+    setNotice({ kind, text });
+    if (noticeTimer.current !== undefined) window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 6500);
+  }, []);
+
+  const loadTrackPage = useCallback(async (query: string, offset: number, append: boolean) => {
+    if (!isTauri() || (append && tracksRequestBusy.current)) return;
+    const requestId = ++tracksRequestId.current;
+    tracksRequestBusy.current = true;
+    setLoadingTracks(true);
+    try {
+      const page = await invoke<Track[]>("list_library_tracks", {
+        database,
+        search: query.trim() || null,
+        limit: libraryPageSize,
+        offset,
+        filter: libraryFilter,
+        sortField,
+        ascending: sortAscending,
+      });
+      if (requestId !== tracksRequestId.current) return;
+      setTracks((current) => append ? [...current, ...page] : page);
+      setLibraryOffset(offset + page.length);
+      setHasMoreTracks(page.length === libraryPageSize);
+      if (!append) resetLibraryScroll();
+    } catch (error) {
+      if (requestId === tracksRequestId.current) {
+        announce("error", `No se pudieron cargar las pistas: ${getErrorMessage(error)}`);
+      }
+    } finally {
+      if (requestId === tracksRequestId.current) {
+        tracksRequestBusy.current = false;
+        setLoadingTracks(false);
+      }
+    }
+  }, [announce, libraryFilter, sortAscending, sortField]);
+
+  const loadMoreTracks = useCallback(() => {
+    if (hasMoreTracks && !tracksRequestBusy.current) {
+      void loadTrackPage(search, libraryOffset, true);
+    }
+  }, [hasMoreTracks, libraryOffset, loadTrackPage, search]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    void invoke<AppSettings>("load_app_settings")
+      .then(applySettings)
+      .catch((error: unknown) => announce("error", `No se pudieron cargar los ajustes: ${getErrorMessage(error)}`));
+  }, [announce, applySettings]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "k") {
+        event.preventDefault();
+        setCommandOpen(true);
+        setCommandQuery("");
+        setCommandIndex(0);
+      } else if (event.key === "Escape") {
+        setCommandOpen(false);
+      } else if ((event.ctrlKey || event.metaKey) && /^[1-8]$/.test(event.key)) {
+        event.preventDefault();
+        setSection(sections[Number(event.key) - 1].name);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!commandOpen) return;
+    const timer = window.setTimeout(() => commandInput.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [commandOpen]);
+
+  useEffect(() => {
+    if (!stats) return;
+    const timer = window.setTimeout(() => void loadTrackPage(search, 0, false), 220);
+    return () => window.clearTimeout(timer);
+  }, [loadTrackPage, search, stats]);
+
+  const rememberFolder = useCallback((path: string) => {
+    setRecentFolders((current) => {
+      const recent = [path, ...current.filter((item) => item.toLocaleLowerCase() !== path.toLocaleLowerCase())].slice(0, 8);
+      localStorage.setItem(folderStorageKey, JSON.stringify(recent));
+      return recent;
+    });
+  }, []);
+
+  const addSources = useCallback(async (paths: string[]) => {
+    const additions = paths.map((path) => path.trim()).filter(Boolean);
+    if (additions.length === 0) return;
+    const combined = [...selectionInputs.current];
+    for (const path of additions) {
+      if (!combined.some((existing) => existing.toLocaleLowerCase() === path.toLocaleLowerCase())) {
+        combined.push(path);
+      }
+    }
+
+    setSelectionBusy(true);
+    try {
+      const summary = await invoke<SelectionSummary>("inspect_selection", { paths: combined });
+      selectionInputs.current = combined;
+      setSelection(summary);
+      if (summary.selected_directories.length > 0) {
+        const selectedFolder = summary.selected_directories[0];
+        setFolder(selectedFolder);
+        localStorage.setItem(sourceFolderStorageKey, selectedFolder);
+        summary.selected_directories.forEach(rememberFolder);
+      } else if (summary.paths.length > 0) {
+        const selectedFolder = parentPath(summary.paths[0]);
+        localStorage.setItem(sourceFolderStorageKey, selectedFolder);
+        rememberFolder(selectedFolder);
+      }
+      if (summary.paths.length > 0 && !convertSource) {
+        setConvertSource(summary.paths[0]);
+      }
+      if (summary.valid_files === 0) {
+        announce("info", `${summary.ignored_files} elemento(s) omitido(s): no se encontraron archivos de audio compatibles.`);
+      } else {
+        announce("success", `Selección lista: ${summary.valid_files.toLocaleString("es-ES")} archivos de audio, ${formatBytes(summary.total_bytes)}.`);
+      }
+    } catch (error) {
+      announce("error", getErrorMessage(error));
+    } finally {
+      setSelectionBusy(false);
+    }
+  }, [announce, convertSource, rememberFolder]);
+
+  const chooseFiles = useCallback(async (multiple = true) => {
+    if (!isTauri()) {
+      announce("info", "Los selectores de archivos están disponibles al abrir OpusMate como aplicación de escritorio.");
+      return [];
+    }
+    try {
+      const result = await open({
+        multiple,
+        directory: false,
+        filters: [{ name: "Audio", extensions: audioExtensions }],
+      });
+      if (!result) return [];
+      const paths = Array.isArray(result) ? result : [result];
+      await addSources(paths);
+      if (paths.length > 0) setConvertSource(paths[0]);
+      return paths;
+    } catch (error) {
+      announce("error", `No se pudieron elegir archivos: ${getErrorMessage(error)}`);
+      return [];
+    }
+  }, [addSources, announce]);
+
+  const chooseFolder = useCallback(async (target: "source" | "output" = "source") => {
+    if (!isTauri()) {
+      announce("info", "Los selectores de carpetas están disponibles en la aplicación de escritorio.");
+      return "";
+    }
+    try {
+      const result = await open({ multiple: false, directory: true });
+      if (!result || Array.isArray(result)) return "";
+      if (target === "output") {
+        setOutputFolder(result);
+        localStorage.setItem(outputStorageKey, result);
+      } else {
+        await addSources([result]);
+        setFolder(result);
+      }
+      return result;
+    } catch (error) {
+      announce("error", `No se pudo elegir la carpeta: ${getErrorMessage(error)}`);
+      return "";
+    }
+  }, [addSources, announce]);
+
+  async function chooseOutputFile() {
+    if (!isTauri()) {
+      announce("info", "Los selectores de salida están disponibles en la aplicación de escritorio.");
+      return;
+    }
+    try {
+      const result = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "Audio", extensions: audioExtensions }],
+      });
+      if (typeof result === "string") {
+        const directory = parentPath(result);
+        setOutputFolder(directory);
+        localStorage.setItem(outputStorageKey, directory);
+      }
+    } catch (error) {
+      announce("error", `No se pudo elegir la ruta de salida: ${getErrorMessage(error)}`);
+    }
+  }
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "enter") setDragging(true);
+        if (event.payload.type === "leave" || event.payload.type === "drop") setDragging(false);
+        if (event.payload.type === "drop") void addSources(event.payload.paths);
+      })
+      .then((stopListening) => {
+        if (active) unlisten = stopListening;
+        else stopListening();
+      })
+      .catch((error: unknown) => announce("error", `No se pudo activar el arrastre de archivos: ${String(error)}`));
+    return () => {
+      active = false;
+      unlisten?.();
+      if (noticeTimer.current !== undefined) window.clearTimeout(noticeTimer.current);
+    };
+  }, [addSources, announce]);
+
+  async function validateField(key: string, value: string) {
+    if (!value.trim()) {
+      setPathValidation((current) => ({ ...current, [key]: "" }));
+      return;
+    }
+    if (!isTauri()) {
+      setPathValidation((current) => ({ ...current, [key]: "Validación disponible en la aplicación de escritorio" }));
+      return;
+    }
+    try {
+      const validation = await invoke<PathValidation>("validate_manual_path", { path: value.trim() });
+      const message = validation.exists
+        ? validation.is_directory
+          ? "Carpeta disponible"
+          : validation.is_file
+            ? "Archivo disponible"
+            : "Ruta disponible"
+        : "No existe esa ruta";
+      setPathValidation((current) => ({ ...current, [key]: message }));
+      if (validation.exists && key === "library" && validation.is_directory) {
+        setFolder(value.trim());
+        localStorage.setItem(sourceFolderStorageKey, value.trim());
+        rememberFolder(value.trim());
+        void addSources([value.trim()]);
+      }
+      if (validation.exists && key === "convertSource" && validation.is_file) {
+        void addSources([value.trim()]);
+      }
+    } catch (error) {
+      setPathValidation((current) => ({ ...current, [key]: getErrorMessage(error) }));
+    }
+  }
+
+  function clearSelection() {
+    selectionInputs.current = [];
+    setSelection(defaultSelection);
+    setConvertSource("");
+    localStorage.removeItem(sourceFolderStorageKey);
+    setResultPath("");
+    announce("info", "Selección compartida vaciada.");
+  }
+
+  async function selectRecent(path: string) {
+    setFolder(path);
+    await addSources([path]);
+  }
 
   async function scan() {
     if (!folder.trim()) {
-      setStatus("Indica la carpeta que quieres escanear.");
+      announce("error", "Indica la carpeta que quieres escanear.");
       return;
     }
     setBusy(true);
-    setStatus("");
     try {
       const summary = await invoke<ScanSummary>("scan_music_library", {
         folder: folder.trim(),
         database,
       });
-      const [nextStats, nextTracks] = await Promise.all([
-        invoke<LibraryStats>("get_library_stats", { database }),
-        invoke<Track[]>("list_library_tracks", { database, search: null, limit: 500 }),
-      ]);
+      const nextStats = await invoke<LibraryStats>("get_library_stats", { database });
       setStats(nextStats);
-      setTracks(nextTracks);
-      setStatus(
-        `Escaneo listo: ${summary.added} nuevas, ${summary.updated} modificadas y ${summary.warnings} con avisos.`,
-      );
+      setSearch("");
+      resetLibraryScroll();
+      announce("success", `Escaneo listo: ${summary.added} nuevas, ${summary.updated} modificadas y ${summary.warnings} con avisos.`);
     } catch (error) {
-      setStatus(`No se pudo completar el escaneo: ${String(error)}`);
+      announce("error", `No se pudo completar el escaneo: ${getErrorMessage(error)}`);
     } finally {
       setBusy(false);
     }
   }
 
   async function convert() {
-    if (!convertSource.trim() || !convertDestination.trim()) {
-      setStatus("Indica el archivo original y la ruta de salida.");
+    const sources = selection.paths.length > 0
+      ? selection.paths
+      : convertSource.trim() ? [convertSource.trim()] : [];
+    if (sources.length === 0) {
+      announce("error", "Elige un archivo de audio de origen.");
+      return;
+    }
+    if (!sameFolder && !outputFolder.trim()) {
+      announce("error", "Elige una carpeta de salida o activa la opción de carpeta /opus.");
+      return;
+    }
+    if (bitrate === "custom" && (!Number.isInteger(customBitrate) || customBitrate < 64 || customBitrate > 256)) {
+      announce("error", "El bitrate personalizado debe estar entre 64 y 256 kbps.");
       return;
     }
     const jobId = crypto.randomUUID();
     setActiveJob(jobId);
-    setStatus("Conversión iniciada…");
+    setQueueProgress({ completed: 0, total: sources.length, current: sources[0], startedAt: Date.now() });
+    setResultPath("");
+    announce("info", `Conversión iniciada para ${sources.length.toLocaleString("es-ES")} archivo(s)…`);
+    let stopListening: (() => void) | undefined;
     try {
-      const result = await invoke<{ status: string; destination: string }>("convert_track", {
-        jobId,
-        source: convertSource.trim(),
-        destination: convertDestination.trim(),
-        format: convertFormat,
-        bitrateKbps: bitrate,
+      stopListening = await listen<QueueProgress & { jobId: string; stage: string }>("conversion-progress", (event) => {
+        if (event.payload.jobId === jobId) {
+          setQueueProgress((current) => current && ({
+            ...current,
+            completed: event.payload.completed,
+            total: event.payload.total,
+            current: event.payload.current,
+          }));
+        }
       });
-      setStatus(`Conversión ${result.status.toLocaleLowerCase()}: ${result.destination}`);
+      const result = await invoke<QueueResult>("convert_queue", {
+        jobId,
+        options: {
+          sources,
+          outputDirectory: outputFolder,
+          sameFolder,
+          format: convertFormat,
+          quality: bitrate === "custom" ? String(customBitrate) : bitrate,
+          targetLufs: appSettings?.target_lufs ?? -18,
+          ffmpeg: appSettings?.ffmpeg_path ?? null,
+          normalize: appSettings?.normalize ?? true,
+          cleanTags: appSettings?.clean_tags ?? true,
+          copyCovers: appSettings?.copy_covers ?? true,
+        },
+      });
+      const firstOutput = result.items.find((item) => item.status === "converted")?.destination;
+      if (firstOutput) setResultPath(firstOutput);
+      const errors = result.items.filter((item) => item.error).length;
+      const createdOutputs = result.items.some((item) => item.status === "converted");
+      if (createdOutputs) setUndoAvailable(true);
+      const saved = result.sourceBytes - result.outputBytes;
+      const savedPercent = result.sourceBytes > 0 ? (saved / result.sourceBytes) * 100 : 0;
+      const savings = saved >= 0
+        ? `ahorro de ${formatBytes(saved)} (${savedPercent.toFixed(1)} %)`
+        : `aumento de ${formatBytes(Math.abs(saved))} (${Math.abs(savedPercent).toFixed(1)} %)`;
+      const summary = `Cola finalizada: ${result.completed}/${result.total} archivo(s), ${savings}.`;
+      announce(errors > 0 ? "error" : "success", result.cancelled ? `Cancelada. ${summary}` : `${summary}${errors ? ` ${errors} archivo(s) con error.` : ""}`);
     } catch (error) {
-      setStatus(`No se pudo completar la conversión: ${String(error)}`);
+      announce("error", `No se pudo completar la conversión: ${getErrorMessage(error)}`);
     } finally {
+      stopListening?.();
       setActiveJob("");
+      setQueueProgress(null);
     }
   }
 
@@ -146,11 +617,29 @@ function App() {
     if (!activeJob) return;
     try {
       await invoke("cancel_operation", { jobId: activeJob });
-      setStatus("Cancelando la conversión…");
+      announce("info", "Cancelación solicitada…");
     } catch (error) {
-      setStatus(`No se pudo cancelar: ${String(error)}`);
+      announce("error", `No se pudo cancelar: ${getErrorMessage(error)}`);
     }
   }
+
+  async function undoLastOperation() {
+    try {
+      await invoke("undo_last_operation");
+      setUndoAvailable(false);
+      announce("success", "Se deshizo la última operación.");
+    } catch (error) {
+      announce("error", `No se pudo deshacer: ${getErrorMessage(error)}`);
+    }
+  }
+
+  const commandEntries = [
+    ...sections.map(({ name }) => ({ label: `Abrir ${name}`, action: () => setSection(name) })),
+    { label: "Elegir archivos de audio", action: () => void chooseFiles(true) },
+    { label: "Analizar biblioteca", action: () => void scan() },
+    { label: "Iniciar conversión", action: () => void convert() },
+    { label: "Vaciar selección compartida", action: clearSelection },
+  ].filter((entry) => entry.label.toLocaleLowerCase().includes(commandQuery.trim().toLocaleLowerCase()));
 
   return (
     <main className="app-shell">
@@ -166,26 +655,31 @@ function App() {
               className={`nav-item ${section === name ? "active" : ""}`}
               key={name}
               onClick={() => setSection(name)}
+              aria-current={section === name ? "page" : undefined}
             >
               <Icon size={18} strokeWidth={1.8} />
               <span>{name}</span>
-              {name === "Biblioteca" && tracks.length > 0 && (
-                <span className="nav-count">{tracks.length}</span>
-              )}
+              {name === "Biblioteca" && stats?.total ? (
+                <span className="nav-count">{stats.total.toLocaleString("es-ES")}</span>
+              ) : null}
             </button>
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="storage-label"><span>Tu colección</span><span>{stats?.total ?? 0} pistas</span></div>
-          <div className="storage-track"><i style={{ width: stats?.total ? "64%" : "4%" }} /></div>
-          <div className="sidebar-foot"><ListMusic size={15} /> Biblioteca local</div>
+          <div className="storage-label"><span>Tu colección</span><span>{stats?.total.toLocaleString("es-ES") ?? "—"} pistas</span></div>
+          <div className="storage-track"><i style={{ width: stats?.total ? "100%" : "4%" }} /></div>
+          <div className="sidebar-foot"><ListMusic size={15} />{stats ? formatBytes(stats.total_bytes) : "Biblioteca local"}</div>
         </div>
       </aside>
 
       <section className="workspace">
         <header className="topbar">
           <div className="breadcrumbs">OpusMate <span>/</span> {section}</div>
-          <button className="avatar" aria-label="Ajustes de usuario" onClick={() => setSection("Ajustes")}>M</button>
+          <div className="topbar-actions">
+            {undoAvailable && <button className="command-shortcut" onClick={() => void undoLastOperation()} title="Deshacer la última operación"><RotateCcw size={13} /> Deshacer</button>}
+            <button className="command-shortcut" onClick={() => { setCommandQuery(""); setCommandIndex(0); setCommandOpen(true); }}>Ctrl K</button>
+            <span className="selection-badge"><FileAudio2 size={15} /> {selection.valid_files.toLocaleString("es-ES")} archivos</span>
+          </div>
         </header>
 
         <div className="page">
@@ -199,11 +693,11 @@ function App() {
               <div>
                 <div className="eyebrow">TU MÚSICA, SIN RUIDO</div>
                 <h1>{section}</h1>
-                <p className="subtitle">Organiza y cuida tu colección musical desde un solo lugar.</p>
+                <p className="subtitle">{descriptions[section]}</p>
               </div>
               {section === "Biblioteca" && (
                 <button className="button-primary" onClick={scan} disabled={busy}>
-                  <FolderOpen size={17} /> {busy ? "Escaneando…" : "Escanear carpeta"}
+                  <FolderOpen size={17} /> {busy ? "Escaneando…" : "Analizar biblioteca"}
                 </button>
               )}
               {section === "Convertir" && (
@@ -213,6 +707,16 @@ function App() {
               )}
             </div>
 
+            <SelectionPanel
+              summary={selection}
+              recentFolders={recentFolders}
+              busy={selectionBusy}
+              onChooseFiles={() => void chooseFiles(true)}
+              onChooseFolder={() => void chooseFolder("source")}
+              onSelectRecent={(path) => void selectRecent(path)}
+              onClear={clearSelection}
+            />
+
             {section === "Biblioteca" ? (
               <>
                 <div className="scan-panel">
@@ -221,91 +725,210 @@ function App() {
                     <strong>Escaneo incremental</strong>
                     <span>Solo se vuelven a analizar archivos nuevos o modificados.</span>
                   </div>
-                  <label className="folder-input">
-                    <span className="sr-only">Ruta de la carpeta de música</span>
-                    <input
-                      value={folder}
-                      onChange={(event) => setFolder(event.target.value)}
-                      onKeyDown={(event) => event.key === "Enter" && void scan()}
-                      placeholder="Ruta de la carpeta de música…"
-                    />
-                  </label>
-                  <button className="button-secondary" onClick={scan} disabled={busy}>
-                    {busy ? "Analizando…" : "Analizar"}
-                  </button>
+                  <PathField
+                    label="Carpeta de biblioteca"
+                    value={folder}
+                    placeholder="Ruta de la carpeta de música…"
+                    validation={pathValidation.library}
+                    onChange={setFolder}
+                    onBlur={() => void validateField("library", folder)}
+                    onChooseFiles={() => void chooseFiles(true)}
+                    onChooseFolder={() => void chooseFolder("source")}
+                  />
                 </div>
 
                 <div className="stats-grid">
-                  <StatCard label="Pistas en biblioteca" value={stats?.total ?? 0} meta="Índice local" />
-                  <StatCard label="Ya convertidas" value={stats?.converted ?? 0} meta="Listas en Opus" />
-                  <StatCard label="Por revisar" value={stats?.pending ?? 0} meta="Pendientes de conversión" />
+                  <StatCard label="Pistas en biblioteca" value={stats?.total.toLocaleString("es-ES") ?? "—"} meta="Índice local" />
+                  <StatCard label="Ya convertidas" value={stats?.converted.toLocaleString("es-ES") ?? "—"} meta="Listas en salida" />
+                  <StatCard label="Por revisar" value={stats?.pending.toLocaleString("es-ES") ?? "—"} meta="Pendientes de conversión" />
                   <StatCard
                     label="Espacio ocupado"
-                    value={stats ? `${(stats.total_bytes / 1_000_000_000).toFixed(2)} GB` : "—"}
+                    value={stats ? formatBytes(stats.total_bytes) : "—"}
                     meta="Tamaño de originales"
                   />
                 </div>
 
                 <div className="table-card">
                   <div className="table-heading">
-                    <div><h2>Tu colección</h2><span>{filteredTracks.length} pistas visibles</span></div>
+                    <div><h2>Tu colección</h2><span>{filteredTracks.length.toLocaleString("es-ES")} cargadas{stats ? ` · ${stats.total.toLocaleString("es-ES")} en total` : ""}{loadingTracks ? " · cargando…" : ""}{selectedTrackPaths.length ? ` · ${selectedTrackPaths.length} seleccionadas` : ""}</span></div>
+                    <label className="library-filter">Filtro<select value={libraryFilter} onChange={(event) => { setLibraryFilter(event.target.value); resetLibraryScroll(); }}><option value="all">Todas</option><option value="cover">Con carátula</option><option value="no-cover">Sin carátula</option><option value="warning">Con avisos</option><option value="converted">Convertidas</option></select></label>
                     <label className="search-box">
                       <Search size={16} />
-                      <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar pistas…" />
+                      <input value={search} onChange={(event) => { setSearch(event.target.value); resetLibraryScroll(); }} placeholder="Buscar pistas…" />
                     </label>
                   </div>
-                  <div className="table-scroll">
+                  <div
+                    className="table-scroll"
+                    ref={libraryScroll}
+                    onScroll={(event) => {
+                      const element = event.currentTarget;
+                      setTableScrollTop(element.scrollTop);
+                      if (element.scrollTop + element.clientHeight >= element.scrollHeight - 180) loadMoreTracks();
+                    }}
+                  >
                     <table>
-                      <thead><tr><th>PISTA</th><th>ARTISTA</th><th>ÁLBUM</th><th>PORTADA</th><th>BITRATE</th><th>AVISOS</th></tr></thead>
+                      <thead><tr>
+                        <th><input type="checkbox" aria-label="Seleccionar pistas visibles" checked={filteredTracks.length > 0 && filteredTracks.every((track) => selectedTrackPaths.includes(track.path))} onChange={(event) => setSelectedTrackPaths((current) => event.target.checked ? [...new Set([...current, ...filteredTracks.map((track) => track.path)])] : current.filter((path) => !filteredTracks.some((track) => track.path === path)))} /></th>
+                        <th><button className="table-sort" onClick={() => { setSortField("title"); setSortAscending((current) => sortField === "title" ? !current : true); resetLibraryScroll(); }}>PISTA ↕</button></th>
+                        <th><button className="table-sort" onClick={() => { setSortField("artist"); setSortAscending((current) => sortField === "artist" ? !current : true); resetLibraryScroll(); }}>ARTISTA ↕</button></th>
+                        <th><button className="table-sort" onClick={() => { setSortField("album"); setSortAscending((current) => sortField === "album" ? !current : true); resetLibraryScroll(); }}>ÁLBUM ↕</button></th>
+                        <th>PORTADA</th><th>BITRATE</th><th>AVISOS</th><th>UBICACIÓN</th>
+                      </tr></thead>
                       <tbody>
                         <AnimatePresence initial={false}>
-                          {filteredTracks.map((track) => (
+                          {visibleTrackWindow.top > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={8} style={{ height: visibleTrackWindow.top, padding: 0 }} /></tr>}
+                          {visibleTrackWindow.tracks.map((track) => (
                             <motion.tr key={track.path} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                              <td><input type="checkbox" checked={selectedTrackPaths.includes(track.path)} onChange={(event) => setSelectedTrackPaths((current) => event.target.checked ? [...current, track.path] : current.filter((path) => path !== track.path))} aria-label={`Seleccionar ${track.title || track.path}`} /></td>
                               <td><div className="track-cell"><div className="track-art"><AudioLines size={15} /></div><div><strong>{track.title || "Título desconocido"}</strong><small>{track.path}</small></div></div></td>
                               <td>{track.artist || "—"}</td>
                               <td>{track.album || "—"}</td>
                               <td><span className={`cover-pill ${track.has_cover ? "yes" : ""}`}>{track.has_cover ? "Sí" : "No"}</span></td>
                               <td>{track.bitrate_kbps ? `${track.bitrate_kbps} kbps` : "—"}</td>
                               <td>{track.warning ? <span className="warning-dot" title={track.warning}>Aviso</span> : "—"}</td>
+                              <td><button className="table-action" title="Mostrar en el explorador" aria-label={`Mostrar ${track.title || track.path} en el explorador`} onClick={() => void invoke("show_in_explorer", { path: track.path }).catch((error: unknown) => announce("error", getErrorMessage(error)))}><FolderOpen size={15} /></button></td>
                             </motion.tr>
                           ))}
+                          {visibleTrackWindow.bottom > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={8} style={{ height: visibleTrackWindow.bottom, padding: 0 }} /></tr>}
                         </AnimatePresence>
                       </tbody>
                     </table>
                     {filteredTracks.length === 0 && (
-                      <div className="empty-state"><Library size={26} /><strong>Tu biblioteca empieza aquí</strong><span>Indica una carpeta y analiza tus pistas para crear el índice local.</span></div>
+                      <div className="empty-state"><Library size={26} /><strong>{loadingTracks ? "Cargando pistas…" : search ? "No hay resultados" : "Tu biblioteca empieza aquí"}</strong><span>{search ? "Prueba con otro artista, título, álbum o ruta." : "Elige una carpeta o añade audio para crear el índice local."}</span></div>
                     )}
                   </div>
                 </div>
+                <FeatureWorkbench section="Biblioteca" paths={selectedTrackPaths.length ? selectedTrackPaths : selection.paths} settings={appSettings} onUndoAvailabilityChange={setUndoAvailable} onNotice={announce} />
               </>
             ) : section === "Convertir" ? (
               <div className="convert-panel">
                 <div className="convert-intro">
                   <div className="convert-icon"><AudioLines size={22} /></div>
-                  <div><strong>Convierte sin sobrescribir el original</strong><span>Las tareas se ejecutan en segundo plano y se pueden cancelar.</span></div>
+                  <div><strong>Convierte sin sobrescribir el original</strong><span>El archivo de origen puede proceder de cualquier sección.</span></div>
                 </div>
                 <div className="convert-fields">
-                  <label>Archivo de origen<input value={convertSource} onChange={(event) => setConvertSource(event.target.value)} placeholder="C:\Música\pista.flac" /></label>
-                  <label>Archivo de salida<input value={convertDestination} onChange={(event) => setConvertDestination(event.target.value)} placeholder="C:\Música\Opus\pista.opus" /></label>
+                  <PathField
+                    label="Archivo de origen"
+                    value={convertSource}
+                    placeholder="Elige o escribe la ruta del audio…"
+                    validation={pathValidation.convertSource}
+                    onChange={setConvertSource}
+                    onBlur={() => void validateField("convertSource", convertSource)}
+                    onChooseFiles={() => void chooseFiles(true)}
+                    onChooseFolder={() => void chooseFolder("source")}
+                  />
+                  <PathField
+                    label="Carpeta de salida"
+                    value={outputFolder}
+                    placeholder="Se usará <origen>\\opus"
+                    validation={pathValidation.output}
+                    onChange={(value) => {
+                      setOutputFolder(value);
+                      localStorage.setItem(outputStorageKey, value);
+                    }}
+                    onBlur={() => void validateField("output", outputFolder)}
+                    onChooseFiles={() => void chooseOutputFile()}
+                    onChooseFolder={() => void chooseFolder("output")}
+                  />
+                  <label className="field-check">
+                    <input
+                      type="checkbox"
+                      checked={sameFolder}
+                      onChange={(event) => {
+                        setSameFolder(event.target.checked);
+                        localStorage.setItem(sameFolderStorageKey, String(event.target.checked));
+                      }}
+                    />
+                    Usar una subcarpeta <code>opus</code> junto al origen
+                  </label>
                   <label>Formato<select value={convertFormat} onChange={(event) => setConvertFormat(event.target.value)}><option value="opus">Opus</option><option value="mp3">MP3</option><option value="aac">AAC</option><option value="flac">FLAC</option></select></label>
-                  <label>Calidad<select value={bitrate} onChange={(event) => setBitrate(Number(event.target.value))}><option value={64}>64 kbps</option><option value={96}>96 kbps</option><option value={128}>128 kbps</option><option value={160}>160 kbps</option><option value={192}>192 kbps</option><option value={256}>256 kbps</option></select></label>
+                  <label>Calidad<select value={bitrate} onChange={(event) => setBitrate(event.target.value)}><option value="auto">Auto (sin superar el original)</option>{[64, 96, 128, 160, 192, 256].map((rate) => <option key={rate} value={rate}>{rate} kbps</option>)}<option value="custom">Personalizado</option></select></label>
+                  {bitrate === "custom" && <label>Bitrate personalizado<input type="number" min={64} max={256} value={customBitrate} onChange={(event) => setCustomBitrate(Number(event.target.value))} /></label>}
                 </div>
                 <div className="convert-footer">
-                  <span>El núcleo verificará el bitrate de origen y conservará la carátula si está disponible.</span>
+                  <span>{selection.paths.length ? `${selection.paths.length.toLocaleString("es-ES")} archivos en cola. ` : "Un archivo en cola. "}La última carpeta de salida se recuerda automáticamente.</span>
                   {activeJob && <button className="button-secondary" onClick={cancelConversion}><Trash2 size={15} /> Cancelar</button>}
                 </div>
+                {queueProgress && (
+                  <div className="queue-progress" role="status" aria-live="polite">
+                    <div className="queue-progress-label">
+                      <span>{queueProgress.completed}/{queueProgress.total} · {fileName(queueProgress.current)}</span>
+                      <span>
+                        {queueProgress.completed > 0
+                          ? `Aprox. ${Math.max(0, Math.ceil(((Date.now() - queueProgress.startedAt) / 1000) * (queueProgress.total / queueProgress.completed - 1)))} s restantes`
+                          : "Preparando cola…"}
+                      </span>
+                    </div>
+                    <div className="queue-progress-track"><i style={{ width: `${Math.min(100, (queueProgress.completed / Math.max(queueProgress.total, 1)) * 100)}%` }} /></div>
+                  </div>
+                )}
+                {resultPath && (
+                  <button className="result-link" onClick={() => void invoke("show_in_explorer", { path: resultPath }).catch((error: unknown) => announce("error", getErrorMessage(error)))}>
+                    <FolderOpen size={16} /> Mostrar resultado en el explorador
+                  </button>
+                )}
               </div>
+            ) : section === "Ajustes" ? (
+              <SettingsPanel onNotice={announce} onSettingsSaved={applySettings} />
             ) : (
-              <div className="empty-state section-empty">
-                {section === "Duplicados" ? <Trash2 size={26} /> : <Disc3 size={26} />}
-                <strong>{section} está lista para conectarse al núcleo</strong>
-                <span>Las operaciones de biblioteca ya se ejecutan sin bloquear la interfaz.</span>
-              </div>
+              <FeatureWorkbench section={section} paths={selection.paths} settings={appSettings} onUndoAvailabilityChange={setUndoAvailable} onNotice={announce} />
             )}
-            {status && <div className="status-message" role="status">{status}</div>}
           </motion.div>
         </div>
       </section>
+
+      {dragging && (
+        <AnimatePresence>
+          <motion.div className="drag-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <div className="drag-card"><FileAudio2 size={28} /><strong>Suelta aquí</strong><span>Los archivos estarán disponibles en todas las secciones</span></div>
+          </motion.div>
+        </AnimatePresence>
+      )}
+      <AnimatePresence>
+        {commandOpen && (
+          <motion.div className="command-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={(event) => { if (event.target === event.currentTarget) setCommandOpen(false); }}>
+            <motion.div className="command-palette" initial={{ opacity: 0, y: -8, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6 }}>
+              <label><Search size={17} /><input ref={commandInput} value={commandQuery} onChange={(event) => { setCommandQuery(event.target.value); setCommandIndex(0); }} onKeyDown={(event) => {
+                if (event.key === "ArrowDown" && commandEntries.length) { event.preventDefault(); setCommandIndex((index) => (index + 1) % commandEntries.length); }
+                if (event.key === "ArrowUp" && commandEntries.length) { event.preventDefault(); setCommandIndex((index) => (index - 1 + commandEntries.length) % commandEntries.length); }
+                if (event.key === "Enter" && commandEntries[commandIndex]) { commandEntries[commandIndex].action(); setCommandOpen(false); }
+              }} placeholder="¿Qué quieres hacer?" /></label>
+              <div className="command-results">
+                {commandEntries.map((entry, index) => <button className={index === commandIndex ? "active" : ""} key={entry.label} onMouseEnter={() => setCommandIndex(index)} onClick={() => { entry.action(); setCommandOpen(false); }}><span>{entry.label}</span><kbd>↵</kbd></button>)}
+                {commandEntries.length === 0 && <span className="command-empty">No hay comandos coincidentes.</span>}
+              </div>
+              <footer><span>↑↓ para navegar</span><span>Enter para abrir</span><kbd>Esc</kbd></footer>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {showGuide && (
+          <motion.div className="guide-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <motion.section className="guide-card" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+              <div className="guide-icon"><AudioLines size={22} /></div>
+              <div className="eyebrow">BIENVENIDO A OPUSMATE</div>
+              <h2>Tu música, en tres pasos</h2>
+              <ol><li><strong>Añade</strong> archivos o una carpeta desde cualquier sección.</li><li><strong>Analiza</strong> cambios y revisa la vista previa antes de tocar nada.</li><li><strong>Aplica</strong> con confirmación; deshaz la última operación cuando sea necesario.</li></ol>
+              <p>Atajos: <kbd>Ctrl K</kbd> abre la paleta y <kbd>Ctrl 1–8</kbd> cambia de sección.</p>
+              <button className="button-primary" onClick={() => { localStorage.setItem(onboardingStorageKey, "true"); setShowGuide(false); }}>Empezar</button>
+            </motion.section>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {notice && (
+          <motion.div
+            className={`toast toast-${notice.kind}`}
+            role={notice.kind === "error" ? "alert" : "status"}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+          >
+            {notice.text}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </main>
   );
 }

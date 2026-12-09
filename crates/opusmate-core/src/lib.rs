@@ -20,6 +20,7 @@ pub mod pipeline;
 pub mod playlist;
 pub mod r128;
 pub mod reports;
+pub mod selection;
 pub mod watermarks;
 
 pub use error::{CoreError, Result};

@@ -185,15 +185,58 @@ pub fn list_library(
     search: Option<&str>,
     limit: usize,
 ) -> Result<Vec<LibraryEntry>> {
-    let connection = open_library(database)?;
-    let mut statement = connection.prepare(
+    list_library_page(database, search, limit, 0)
+}
+
+pub fn list_library_page(
+    database: &Path,
+    search: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> Result<Vec<LibraryEntry>> {
+    list_library_filtered_page(database, search, None, "path", true, limit, offset)
+}
+
+pub fn list_library_filtered_page(
+    database: &Path,
+    search: Option<&str>,
+    filter: Option<&str>,
+    sort_field: &str,
+    ascending: bool,
+    limit: usize,
+    offset: usize,
+) -> Result<Vec<LibraryEntry>> {
+    let order_by = match sort_field {
+        "title" => "COALESCE(title, '')",
+        "artist" => "COALESCE(artist, '')",
+        "album" => "COALESCE(album, '')",
+        _ => "path",
+    };
+    let direction = if ascending { "ASC" } else { "DESC" };
+    let query = format!(
         "SELECT path, size, format, status, hash, artist, title, album, has_cover,
                 bitrate_kbps, duration_seconds, warning FROM files
-         WHERE (?1 IS NULL OR path LIKE '%' || ?1 || '%')
-         ORDER BY path COLLATE NOCASE LIMIT ?2",
-    )?;
+         WHERE (?1 IS NULL OR path LIKE '%' || ?1 || '%'
+                OR COALESCE(artist, '') LIKE '%' || ?1 || '%'
+                OR COALESCE(title, '') LIKE '%' || ?1 || '%'
+                OR COALESCE(album, '') LIKE '%' || ?1 || '%')
+           AND (?2 IS NULL OR ?2 = 'all'
+                OR (?2 = 'cover' AND has_cover = 1)
+                OR (?2 = 'no-cover' AND has_cover = 0)
+                OR (?2 = 'warning' AND warning IS NOT NULL AND warning != '')
+                OR (?2 = 'converted' AND status = 'converted'))
+         ORDER BY {order_by} COLLATE NOCASE {direction}, path COLLATE NOCASE
+         LIMIT ?3 OFFSET ?4"
+    );
+    let connection = open_library(database)?;
+    let mut statement = connection.prepare(&query)?;
     let rows = statement.query_map(
-        params![search, limit.min(i64::MAX as usize) as i64],
+        params![
+            search,
+            filter,
+            limit.min(i64::MAX as usize) as i64,
+            offset.min(i64::MAX as usize) as i64
+        ],
         |row| {
             let size: i64 = row.get(1)?;
             Ok(LibraryEntry {
@@ -541,6 +584,14 @@ mod tests {
         assert!(mark_converted(&database, &music.join("track.mp3")).unwrap());
         assert!(is_converted(&database, &music.join("track.mp3")).unwrap());
         assert_eq!(library_stats(&database).unwrap().converted, 1);
+        let converted =
+            list_library_filtered_page(&database, None, Some("converted"), "path", true, 10, 0)
+                .unwrap();
+        assert_eq!(converted.len(), 1);
+        assert_eq!(
+            std::fs::canonicalize(&converted[0].path).unwrap(),
+            std::fs::canonicalize(music.join("track.mp3")).unwrap()
+        );
     }
 
     #[test]
