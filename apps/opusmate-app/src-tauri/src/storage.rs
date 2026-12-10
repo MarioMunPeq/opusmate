@@ -1,0 +1,146 @@
+//! Resolución de rutas de datos: instalación normal frente a modo portátil.
+//!
+//! El modo portátil se activa si junto al ejecutable existe `portable.flag` o
+//! una carpeta `data`. En ese caso configuración, base de datos, caché, copias
+//! de seguridad y estado de la ventana viven en `./data`; si no, en AppData.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tauri::Manager;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppPaths {
+    pub portable: bool,
+    pub data_dir: String,
+    pub database: String,
+    pub config: String,
+    pub cache_dir: String,
+    pub backups_dir: String,
+    pub window_state: String,
+}
+
+fn executable_directory() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+}
+
+/// `true` si el ejecutable lleva `portable.flag` al lado o ya tiene `data`.
+pub fn is_portable(directory: &Path) -> bool {
+    directory.join("portable.flag").is_file() || directory.join("data").is_dir()
+}
+
+pub fn resolve(app: &tauri::AppHandle) -> Result<AppPaths, String> {
+    let exe_dir = executable_directory();
+    let portable = exe_dir.as_deref().map(is_portable).unwrap_or(false);
+
+    let data_dir = if portable {
+        exe_dir
+            .as_ref()
+            .map(|directory| directory.join("data"))
+            .ok_or_else(|| "No se pudo localizar la carpeta del ejecutable.".to_owned())?
+    } else {
+        app.path()
+            .app_data_dir()
+            .map_err(|error| format!("No se pudo ubicar la carpeta de datos: {error}"))?
+    };
+
+    let cache_dir = data_dir.join("cache");
+    let backups_dir = data_dir.join("backups");
+    for directory in [&data_dir, &cache_dir, &backups_dir] {
+        std::fs::create_dir_all(directory).map_err(|error| {
+            format!(
+                "No se pudo crear la carpeta de datos {}: {error}",
+                directory.display()
+            )
+        })?;
+    }
+
+    Ok(AppPaths {
+        portable,
+        database: data_dir
+            .join("opusmate-library.sqlite3")
+            .to_string_lossy()
+            .into_owned(),
+        config: data_dir.join("config.toml").to_string_lossy().into_owned(),
+        cache_dir: cache_dir.to_string_lossy().into_owned(),
+        backups_dir: backups_dir.to_string_lossy().into_owned(),
+        window_state: data_dir.join("window.json").to_string_lossy().into_owned(),
+        data_dir: data_dir.to_string_lossy().into_owned(),
+    })
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct WindowState {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+pub fn load_window_state(path: &Path) -> Option<WindowState> {
+    let contents = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&contents).ok()
+}
+
+pub fn save_window_state(path: &Path, state: &WindowState) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("No se pudo crear {}: {error}", parent.display()))?;
+    }
+    let contents = serde_json::to_string_pretty(state)
+        .map_err(|error| format!("No se pudo serializar la ventana: {error}"))?;
+    std::fs::write(path, contents)
+        .map_err(|error| format!("No se pudo guardar la ventana: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temporary_directory() -> PathBuf {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("opusmate-storage-{unique}"));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn detects_portable_flag_or_data_folder() {
+        let directory = temporary_directory();
+        assert!(!is_portable(&directory));
+        std::fs::write(directory.join("portable.flag"), b"").unwrap();
+        assert!(is_portable(&directory));
+        std::fs::remove_file(directory.join("portable.flag")).unwrap();
+        std::fs::create_dir(directory.join("data")).unwrap();
+        assert!(is_portable(&directory));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn saves_and_loads_window_state() {
+        let directory = temporary_directory();
+        let path = directory.join("data/window.json");
+        let state = WindowState {
+            x: 40,
+            y: 60,
+            width: 1280,
+            height: 800,
+            maximized: true,
+        };
+        save_window_state(&path, &state).unwrap();
+        let loaded = load_window_state(&path).unwrap();
+        assert_eq!(loaded.width, 1280);
+        assert_eq!(loaded.height, 800);
+        assert!(loaded.maximized);
+        assert_eq!(loaded.x, 40);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}

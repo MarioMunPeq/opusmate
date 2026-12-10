@@ -1,13 +1,14 @@
 {
   "name": "opusmate-app",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
     "lint": "tsc -b --pretty false",
     "prepare:ffmpeg": "node scripts/prepare-ffmpeg.mjs",
+    "build:portable": "node scripts/build-portable.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

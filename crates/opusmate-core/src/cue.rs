@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 use tempfile::NamedTempFile;
@@ -514,7 +513,7 @@ pub fn split_cue(options: &CueSplitOptions) -> Result<Vec<CueSplitResult>> {
             duration,
             options.bitrate_kbps,
         );
-        let output = Command::new(&options.ffmpeg)
+        let output = crate::process::new_command(&options.ffmpeg)
             .args(args)
             .output()
             .map_err(|error| CoreError::ExternalTool {

@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -235,13 +235,13 @@ fn run_ffmpeg(
     cancel: Option<&AtomicBool>,
 ) -> Result<Output> {
     if cancel.is_none() {
-        return Command::new(executable)
+        return crate::process::new_command(executable)
             .args(args)
             .output()
             .map_err(|error| io_error(executable, error));
     }
 
-    let mut child = Command::new(executable)
+    let mut child = crate::process::new_command(executable)
         .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -316,7 +316,7 @@ fn source_bitrate(
     }
 
     let ffprobe = sibling_ffprobe(&options.ffmpeg);
-    let probe_warning = match Command::new(&ffprobe)
+    let probe_warning = match crate::process::new_command(&ffprobe)
         .args([
             "-v",
             "error",
@@ -383,8 +383,8 @@ fn combine_warnings(first: Option<String>, second: Option<String>) -> Option<Str
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
-    let left = left.canonicalize().unwrap_or_else(|_| left.to_path_buf());
-    let right = right.canonicalize().unwrap_or_else(|_| right.to_path_buf());
+    let left = crate::paths::canonical_or_original(left);
+    let right = crate::paths::canonical_or_original(right);
     left == right
 }
 

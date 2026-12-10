@@ -6,10 +6,10 @@ use crate::{CoreError, Result};
 pub fn build_m3u(paths: &[PathBuf], base_directory: Option<&Path>) -> Result<String> {
     let mut lines = vec!["#EXTM3U".to_owned()];
     for path in paths {
-        let absolute = path.canonicalize().unwrap_or_else(|_| path.clone());
+        let absolute = crate::paths::canonical_or_original(path);
         let entry = if let Some(base) = base_directory {
-            match absolute.strip_prefix(base.canonicalize().unwrap_or_else(|_| base.to_path_buf()))
-            {
+            let base = crate::paths::canonical_or_original(base);
+            match absolute.strip_prefix(&base) {
                 Ok(relative) => relative.to_string_lossy().replace('\\', "/"),
                 Err(_) => {
                     if absolute.is_absolute() {

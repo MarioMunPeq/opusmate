@@ -18,6 +18,7 @@ import {
   Shield,
   Tags,
   Trash2,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes, PathField, SelectionPanel, type SelectionSummary } from "./components/SelectionControls";
@@ -69,15 +70,24 @@ interface PathValidation {
 interface Notice {
   kind: "success" | "error" | "info";
   text: string;
+  undo?: boolean;
 }
 
 type TrackSortField = "title" | "artist" | "album";
 
-interface QueueProgress {
-  completed: number;
+interface TaskEvent {
+  jobId: string;
+  task: string;
+  done: number;
   total: number;
+  percent: number;
   current: string;
-  startedAt: number;
+  elapsedMs: number;
+  speedPerSecond: number;
+  etaSeconds: number | null;
+  stage: "running" | "finished" | "cancelled" | "error";
+  summary: string | null;
+  undoAvailable: boolean;
 }
 
 interface QueueResult {
@@ -111,7 +121,16 @@ const descriptions: Record<Section, string> = {
   Ajustes: "Configura calidad, rutas y comportamiento de OpusMate.",
 };
 
-const database = "opusmate-library.sqlite3";
+interface AppPaths {
+  portable: boolean;
+  dataDir: string;
+  database: string;
+  config: string;
+  cacheDir: string;
+  backupsDir: string;
+  windowState: string;
+}
+
 const audioExtensions = [
   "aac", "aif", "aiff", "ape", "flac", "m4a", "mp3", "ogg", "opus", "wav", "wma",
 ];
@@ -193,8 +212,10 @@ function App() {
   const [bitrate, setBitrate] = useState("128");
   const [customBitrate, setCustomBitrate] = useState(160);
   const [activeJob, setActiveJob] = useState("");
-  const [queueProgress, setQueueProgress] = useState<QueueProgress | null>(null);
+  const [task, setTask] = useState<TaskEvent | null>(null);
+  const [taskVisible, setTaskVisible] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [database, setDatabase] = useState("");
   const [resultPath, setResultPath] = useState("");
   const [selection, setSelection] = useState<SelectionSummary>(defaultSelection);
   const [recentFolders, setRecentFolders] = useState<string[]>(storedFolders);
@@ -258,14 +279,63 @@ function App() {
     setTableScrollTop(0);
   }
 
-  const announce = useCallback((kind: Notice["kind"], text: string) => {
-    setNotice({ kind, text });
+  const announce = useCallback((kind: Notice["kind"], text: string, undo = false) => {
+    setNotice({ kind, text, undo });
     if (noticeTimer.current !== undefined) window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = window.setTimeout(() => setNotice(null), 6500);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 7200);
   }, []);
 
+  // Escucha global: cualquier tarea del núcleo se ve desde cualquier sección.
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    void listen<TaskEvent>("task-progress", (event) => {
+      if (!active) return;
+      const payload = event.payload;
+      if (payload.stage === "running") {
+        setTask(payload);
+        setActiveJob(payload.jobId);
+        return;
+      }
+      setTask((current) => (current && current.jobId === payload.jobId ? { ...current, ...payload } : current));
+      setActiveJob((current) => (current === payload.jobId ? "" : current));
+      setBusy(false);
+      if (payload.stage === "finished") {
+        setTaskVisible(false);
+        if (payload.undoAvailable) setUndoAvailable(true);
+        const seconds = (payload.elapsedMs / 1000).toFixed(1).replace(".", ",");
+        announce("success", `${payload.summary ?? `${payload.done} de ${payload.total} completados`} · ${seconds} s`, Boolean(payload.undoAvailable));
+      } else if (payload.stage === "cancelled") {
+        setTaskVisible(false);
+        announce("info", payload.summary ?? "Operación cancelada.");
+      } else {
+        setTaskVisible(false);
+      }
+    })
+      .then((unlisten) => {
+        if (active) stop = unlisten;
+        else unlisten();
+      })
+      .catch((error: unknown) => announce("error", `No se pudo recibir el progreso: ${String(error)}`));
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, [announce]);
+
+  // Evita parpadeos: la barra global solo aparece si la tarea tarda más de 300 ms.
+  useEffect(() => {
+    if (!task || task.stage !== "running") {
+      setTaskVisible(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setTaskVisible(true), 300);
+    return () => window.clearTimeout(timer);
+  }, [task?.jobId, task?.stage]);
+
   const loadTrackPage = useCallback(async (query: string, offset: number, append: boolean) => {
-    if (!isTauri() || (append && tracksRequestBusy.current)) return;
+    if (!isTauri() || !database || (append && tracksRequestBusy.current)) return;
     const requestId = ++tracksRequestId.current;
     tracksRequestBusy.current = true;
     setLoadingTracks(true);
@@ -294,7 +364,7 @@ function App() {
         setLoadingTracks(false);
       }
     }
-  }, [announce, libraryFilter, sortAscending, sortField]);
+  }, [announce, database, libraryFilter, sortAscending, sortField]);
 
   const loadMoreTracks = useCallback(() => {
     if (hasMoreTracks && !tracksRequestBusy.current) {
@@ -308,6 +378,27 @@ function App() {
       .then(applySettings)
       .catch((error: unknown) => announce("error", `No se pudieron cargar los ajustes: ${getErrorMessage(error)}`));
   }, [announce, applySettings]);
+
+  // Rutas de datos: `./data` en modo portátil o AppData en instalación normal.
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    void invoke<AppPaths>("app_paths")
+      .then(async (paths) => {
+        if (!active) return;
+        setDatabase(paths.database);
+        try {
+          const nextStats = await invoke<LibraryStats>("get_library_stats", { database: paths.database });
+          if (active) setStats(nextStats);
+        } catch {
+          if (active) setStats(null);
+        }
+      })
+      .catch((error: unknown) => announce("error", `No se pudo preparar la carpeta de datos: ${getErrorMessage(error)}`));
+    return () => {
+      active = false;
+    };
+  }, [announce]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -522,13 +613,18 @@ function App() {
   }
 
   async function scan() {
+    if (!database) {
+      announce("info", "La carpeta de datos todavía se está preparando. Inténtalo de nuevo en un momento.");
+      return;
+    }
     if (!folder.trim()) {
       announce("error", "Indica la carpeta que quieres escanear.");
       return;
     }
     setBusy(true);
     try {
-      const summary = await invoke<ScanSummary>("scan_music_library", {
+      await invoke<ScanSummary>("scan_music_library", {
+        jobId: crypto.randomUUID(),
         folder: folder.trim(),
         database,
       });
@@ -536,7 +632,6 @@ function App() {
       setStats(nextStats);
       setSearch("");
       resetLibraryScroll();
-      announce("success", `Escaneo listo: ${summary.added} nuevas, ${summary.updated} modificadas y ${summary.warnings} con avisos.`);
     } catch (error) {
       announce("error", `No se pudo completar el escaneo: ${getErrorMessage(error)}`);
     } finally {
@@ -562,21 +657,9 @@ function App() {
     }
     const jobId = crypto.randomUUID();
     setActiveJob(jobId);
-    setQueueProgress({ completed: 0, total: sources.length, current: sources[0], startedAt: Date.now() });
     setResultPath("");
     announce("info", `Conversión iniciada para ${sources.length.toLocaleString("es-ES")} archivo(s)…`);
-    let stopListening: (() => void) | undefined;
     try {
-      stopListening = await listen<QueueProgress & { jobId: string; stage: string }>("conversion-progress", (event) => {
-        if (event.payload.jobId === jobId) {
-          setQueueProgress((current) => current && ({
-            ...current,
-            completed: event.payload.completed,
-            total: event.payload.total,
-            current: event.payload.current,
-          }));
-        }
-      });
       const result = await invoke<QueueResult>("convert_queue", {
         jobId,
         options: {
@@ -594,29 +677,18 @@ function App() {
       });
       const firstOutput = result.items.find((item) => item.status === "converted")?.destination;
       if (firstOutput) setResultPath(firstOutput);
-      const errors = result.items.filter((item) => item.error).length;
-      const createdOutputs = result.items.some((item) => item.status === "converted");
-      if (createdOutputs) setUndoAvailable(true);
-      const saved = result.sourceBytes - result.outputBytes;
-      const savedPercent = result.sourceBytes > 0 ? (saved / result.sourceBytes) * 100 : 0;
-      const savings = saved >= 0
-        ? `ahorro de ${formatBytes(saved)} (${savedPercent.toFixed(1)} %)`
-        : `aumento de ${formatBytes(Math.abs(saved))} (${Math.abs(savedPercent).toFixed(1)} %)`;
-      const summary = `Cola finalizada: ${result.completed}/${result.total} archivo(s), ${savings}.`;
-      announce(errors > 0 ? "error" : "success", result.cancelled ? `Cancelada. ${summary}` : `${summary}${errors ? ` ${errors} archivo(s) con error.` : ""}`);
+      if (result.items.some((item) => item.status === "converted")) setUndoAvailable(true);
     } catch (error) {
       announce("error", `No se pudo completar la conversión: ${getErrorMessage(error)}`);
     } finally {
-      stopListening?.();
       setActiveJob("");
-      setQueueProgress(null);
     }
   }
 
-  async function cancelConversion() {
-    if (!activeJob) return;
+  async function cancelConversion(jobId = activeJob || task?.jobId) {
+    if (!jobId) return;
     try {
-      await invoke("cancel_operation", { jobId: activeJob });
+      await invoke("cancel_operation", { jobId });
       announce("info", "Cancelación solicitada…");
     } catch (error) {
       announce("error", `No se pudo cancelar: ${getErrorMessage(error)}`);
@@ -666,9 +738,9 @@ function App() {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="storage-label"><span>Tu colección</span><span>{stats?.total.toLocaleString("es-ES") ?? "—"} pistas</span></div>
-          <div className="storage-track"><i style={{ width: stats?.total ? "100%" : "4%" }} /></div>
-          <div className="sidebar-foot"><ListMusic size={15} />{stats ? formatBytes(stats.total_bytes) : "Biblioteca local"}</div>
+          <div className="storage-label"><span>Tu colección</span><span>{stats && stats.total > 0 ? `${stats.total.toLocaleString("es-ES")} pistas` : "— pistas"}</span></div>
+          <div className="storage-track"><i style={{ width: stats && stats.total > 0 ? "100%" : "4%" }} /></div>
+          <div className="sidebar-foot"><ListMusic size={15} />{stats && stats.total > 0 ? formatBytes(stats.total_bytes) : "Biblioteca local"}</div>
         </div>
       </aside>
 
@@ -695,35 +767,33 @@ function App() {
                 <h1>{section}</h1>
                 <p className="subtitle">{descriptions[section]}</p>
               </div>
-              {section === "Biblioteca" && (
-                <button className="button-primary" onClick={scan} disabled={busy}>
-                  <FolderOpen size={17} /> {busy ? "Escaneando…" : "Analizar biblioteca"}
-                </button>
-              )}
               {section === "Convertir" && (
-                <button className="button-primary" onClick={convert} disabled={Boolean(activeJob)}>
-                  <AudioLines size={17} /> {activeJob ? "Convirtiendo…" : "Iniciar conversión"}
+                <button className="button-primary" onClick={convert} disabled={Boolean(activeJob)} aria-busy={Boolean(activeJob)}>
+                  {activeJob ? <span className="button-spinner" aria-hidden="true" /> : <AudioLines size={17} />}
+                  {activeJob ? "Convirtiendo…" : "Iniciar conversión"}
                 </button>
               )}
             </div>
 
-            <SelectionPanel
-              summary={selection}
-              recentFolders={recentFolders}
-              busy={selectionBusy}
-              onChooseFiles={() => void chooseFiles(true)}
-              onChooseFolder={() => void chooseFolder("source")}
-              onSelectRecent={(path) => void selectRecent(path)}
-              onClear={clearSelection}
-            />
+            {section !== "Biblioteca" && (
+              <SelectionPanel
+                summary={selection}
+                recentFolders={recentFolders}
+                busy={selectionBusy}
+                onChooseFiles={() => void chooseFiles(true)}
+                onChooseFolder={() => void chooseFolder("source")}
+                onSelectRecent={(path) => void selectRecent(path)}
+                onClear={clearSelection}
+              />
+            )}
 
             {section === "Biblioteca" ? (
               <>
-                <div className="scan-panel">
+                <div className="library-import">
                   <div className="scan-icon"><Library size={19} /></div>
                   <div className="scan-copy">
-                    <strong>Escaneo incremental</strong>
-                    <span>Solo se vuelven a analizar archivos nuevos o modificados.</span>
+                    <strong>Añade música y analiza tu biblioteca</strong>
+                    <span>Elige la carpeta con el explorador o suelta archivos y carpetas aquí. Solo se analizan archivos nuevos o modificados.</span>
                   </div>
                   <PathField
                     label="Carpeta de biblioteca"
@@ -735,15 +805,19 @@ function App() {
                     onChooseFiles={() => void chooseFiles(true)}
                     onChooseFolder={() => void chooseFolder("source")}
                   />
+                  <button className="button-primary" onClick={() => void scan()} disabled={busy} aria-busy={busy}>
+                    {busy ? <span className="button-spinner" aria-hidden="true" /> : <FolderOpen size={17} />}
+                    {busy ? "Analizando…" : "Analizar biblioteca"}
+                  </button>
                 </div>
 
                 <div className="stats-grid">
-                  <StatCard label="Pistas en biblioteca" value={stats?.total.toLocaleString("es-ES") ?? "—"} meta="Índice local" />
-                  <StatCard label="Ya convertidas" value={stats?.converted.toLocaleString("es-ES") ?? "—"} meta="Listas en salida" />
-                  <StatCard label="Por revisar" value={stats?.pending.toLocaleString("es-ES") ?? "—"} meta="Pendientes de conversión" />
+                  <StatCard label="Pistas en biblioteca" value={stats && stats.total > 0 ? stats.total.toLocaleString("es-ES") : "—"} meta="Índice local" />
+                  <StatCard label="Ya convertidas" value={stats && stats.total > 0 ? stats.converted.toLocaleString("es-ES") : "—"} meta="Listas en salida" />
+                  <StatCard label="Por revisar" value={stats && stats.total > 0 ? stats.pending.toLocaleString("es-ES") : "—"} meta="Pendientes de conversión" />
                   <StatCard
                     label="Espacio ocupado"
-                    value={stats ? formatBytes(stats.total_bytes) : "—"}
+                    value={stats && stats.total > 0 ? formatBytes(stats.total_bytes) : "—"}
                     meta="Tamaño de originales"
                   />
                 </div>
@@ -780,7 +854,7 @@ function App() {
                           {visibleTrackWindow.tracks.map((track) => (
                             <motion.tr key={track.path} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                               <td><input type="checkbox" checked={selectedTrackPaths.includes(track.path)} onChange={(event) => setSelectedTrackPaths((current) => event.target.checked ? [...current, track.path] : current.filter((path) => path !== track.path))} aria-label={`Seleccionar ${track.title || track.path}`} /></td>
-                              <td><div className="track-cell"><div className="track-art"><AudioLines size={15} /></div><div><strong>{track.title || "Título desconocido"}</strong><small>{track.path}</small></div></div></td>
+                              <td><div className="track-cell" title={track.path}><div className="track-art"><AudioLines size={15} /></div><div><strong>{track.title || "Título desconocido"}</strong><small>{track.artist || "Artista desconocido"}</small></div></div></td>
                               <td>{track.artist || "—"}</td>
                               <td>{track.album || "—"}</td>
                               <td><span className={`cover-pill ${track.has_cover ? "yes" : ""}`}>{track.has_cover ? "Sí" : "No"}</span></td>
@@ -847,22 +921,8 @@ function App() {
                 </div>
                 <div className="convert-footer">
                   <span>{selection.paths.length ? `${selection.paths.length.toLocaleString("es-ES")} archivos en cola. ` : "Un archivo en cola. "}La última carpeta de salida se recuerda automáticamente.</span>
-                  {activeJob && <button className="button-secondary" onClick={cancelConversion}><Trash2 size={15} /> Cancelar</button>}
-                </div>
-                {queueProgress && (
-                  <div className="queue-progress" role="status" aria-live="polite">
-                    <div className="queue-progress-label">
-                      <span>{queueProgress.completed}/{queueProgress.total} · {fileName(queueProgress.current)}</span>
-                      <span>
-                        {queueProgress.completed > 0
-                          ? `Aprox. ${Math.max(0, Math.ceil(((Date.now() - queueProgress.startedAt) / 1000) * (queueProgress.total / queueProgress.completed - 1)))} s restantes`
-                          : "Preparando cola…"}
-                      </span>
-                    </div>
-                    <div className="queue-progress-track"><i style={{ width: `${Math.min(100, (queueProgress.completed / Math.max(queueProgress.total, 1)) * 100)}%` }} /></div>
-                  </div>
-                )}
-                {resultPath && (
+                  {activeJob && <button className="button-secondary" onClick={() => void cancelConversion()}><Trash2 size={15} /> Cancelar</button>}
+                </div>                {resultPath && (
                   <button className="result-link" onClick={() => void invoke("show_in_explorer", { path: resultPath }).catch((error: unknown) => announce("error", getErrorMessage(error)))}>
                     <FolderOpen size={16} /> Mostrar resultado en el explorador
                   </button>
@@ -877,6 +937,34 @@ function App() {
         </div>
       </section>
 
+      {taskVisible && task && task.stage === "running" && (
+        <motion.div
+          className="global-task"
+          role="status"
+          aria-live="polite"
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -8 }}
+        >
+          <div className="global-task-head">
+            <span className="global-task-name"><AudioLines size={15} /> {task.task}</span>
+            <span className="global-task-count">
+              {task.done.toLocaleString("es-ES")} / {task.total.toLocaleString("es-ES")}
+              {" · "}{Math.round(task.percent)} %
+            </span>
+            <span className="global-task-eta">
+              {task.speedPerSecond > 0 ? `${formatBytes(task.speedPerSecond)}/s` : "—"}
+              {" · "}
+              {task.etaSeconds !== null ? `${formatDuration(task.etaSeconds)} restantes` : "Calculando…"}
+            </span>
+            <button className="global-task-cancel" onClick={() => void cancelConversion(task.jobId)}>
+              <X size={14} /> Cancelar
+            </button>
+          </div>
+          <div className="global-task-track"><i style={{ width: `${task.percent}%` }} /></div>
+          <span className="global-task-current" title={task.current}>{fileName(task.current) || "Preparando…"}</span>
+        </motion.div>
+      )}
       {dragging && (
         <AnimatePresence>
           <motion.div className="drag-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -926,6 +1014,11 @@ function App() {
             exit={{ opacity: 0, y: 10 }}
           >
             {notice.text}
+            {notice.undo && (
+              <button className="toast-action" onClick={() => void undoLastOperation()}>
+                <RotateCcw size={14} /> Deshacer
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -935,6 +1028,13 @@ function App() {
 
 function StatCard({ label, value, meta }: { label: string; value: string | number; meta: string }) {
   return <article className="stat-card"><span>{label}</span><strong>{value}</strong><small>{meta}</small></article>;
+}
+
+function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return rest > 0 ? `${minutes} min ${rest} s` : `${minutes} min`;
 }
 
 export default App;

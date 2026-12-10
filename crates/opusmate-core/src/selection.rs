@@ -45,7 +45,8 @@ pub fn inspect_paths(inputs: &[PathBuf]) -> Result<SelectionSummary> {
         if metadata.is_file() {
             inspect_file(input, &mut summary, &mut seen)?;
         } else if metadata.is_dir() {
-            let canonical = std::fs::canonicalize(input).map_err(|error| io_error(input, error))?;
+            let canonical =
+                crate::paths::canonicalize(input).map_err(|error| io_error(input, error))?;
             if !summary.selected_directories.contains(&canonical) {
                 summary.selected_directories.push(canonical);
             }
@@ -87,7 +88,7 @@ fn inspect_file(
     summary: &mut SelectionSummary,
     seen: &mut HashSet<String>,
 ) -> Result<()> {
-    let canonical = std::fs::canonicalize(path).map_err(|error| io_error(path, error))?;
+    let canonical = crate::paths::canonicalize(path).map_err(|error| io_error(path, error))?;
     let key = path_key(&canonical);
     if !seen.insert(key) {
         return Ok(());
@@ -133,7 +134,7 @@ mod tests {
         assert_eq!(summary.valid_files, 1);
         assert_eq!(summary.total_bytes, 4);
         assert_eq!(summary.ignored_files, 1);
-        assert_eq!(summary.paths, [std::fs::canonicalize(track).unwrap()]);
+        assert_eq!(summary.paths, [crate::paths::canonicalize(&track).unwrap()]);
     }
 
     #[test]

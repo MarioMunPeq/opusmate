@@ -16,6 +16,7 @@ interface ToolChange {
   after: string;
   detail: string;
   selected: boolean;
+  target?: string;
 }
 
 interface ToolAnalysis {
@@ -23,6 +24,13 @@ interface ToolAnalysis {
   summary: string;
   rows: ToolChange[];
   detail: Record<string, unknown> | null;
+}
+
+interface AudioVisuals {
+  peaks: number[];
+  spectrum: number[];
+  duration_seconds: number;
+  sample_rate: number;
 }
 
 interface FeatureWorkbenchProps {
@@ -101,6 +109,7 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
   const [busy, setBusy] = useState(false);
   const [undoAvailable, setUndoAvailable] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
+  const [showLocation, setShowLocation] = useState(false);
 
   useEffect(() => {
     if (!settings) return;
@@ -175,13 +184,13 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
     setUndoAvailable(false);
     try {
       const result = await invoke<ToolAnalysis>("analyze_tool", {
+        jobId: crypto.randomUUID(),
         operation,
         paths,
         options: optionsForOperation(),
       });
       setAnalysis(result);
       setScrollTop(0);
-      onNotice("success", result.summary);
     } catch (error) {
       onNotice("error", `No se pudo analizar: ${String(error)}`);
     } finally {
@@ -202,16 +211,14 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
     setBusy(true);
     try {
       const result = await invoke<unknown>("apply_tool", {
+        jobId: crypto.randomUUID(),
         operation,
         changes,
         options: optionsForOperation(),
       });
+      void result;
       setUndoAvailable(true);
       onUndoAvailabilityChange?.(true);
-      const detail = typeof result === "object" && result !== null && "updated" in result
-        ? ` (${String((result as { updated: unknown }).updated)} actualizados)`
-        : "";
-      onNotice("success", `Operación completada${detail}.`);
     } catch (error) {
       onNotice("error", `No se pudo aplicar: ${String(error)}`);
     } finally {
@@ -300,8 +307,8 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
           <ChevronDown size={15} aria-hidden="true" />
         </label>
         {renderOptions(operation, options, setOption, pickPath, pickOutput, paths)}
-        <button className="button-primary" onClick={() => void analyze()} disabled={busy}>
-          <WandSparkles size={16} /> {busy ? "Analizando…" : "Analizar"}
+        <button className="button-primary" onClick={() => void analyze()} disabled={busy} aria-busy={busy}>
+          {busy ? <span className="button-spinner" aria-hidden="true" /> : <WandSparkles size={16} />} {busy ? "Analizando…" : "Analizar"}
         </button>
       </div>
 
@@ -310,33 +317,54 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
           <div className="preview-toolbar">
             <div><strong>{analysis.summary}</strong><span>{analysis.rows.length.toLocaleString("es-ES")} elemento(s) en la vista previa</span></div>
             <div className="preview-actions">
+              <button
+                className={`button-secondary ${showLocation ? "ab-active" : ""}`}
+                onClick={() => setShowLocation((current) => !current)}
+                title="Mostrar u ocultar la ruta completa de cada archivo"
+              >
+                <FolderOpen size={14} /> Ubicación
+              </button>
               <button className="button-secondary" onClick={() => selectAll(selectedCount !== analysis.rows.length)}>
                 <Check size={14} /> {selectedCount === analysis.rows.length ? "Quitar selección" : "Seleccionar todo"}
               </button>
               {canApply && (
-                <button className="button-primary" onClick={() => void applySelected()} disabled={busy}>
+                <button className="button-primary" onClick={() => void applySelected()} disabled={busy} aria-busy={busy}>
+                  {busy ? <span className="button-spinner" aria-hidden="true" /> : null}
                   {busy ? "Aplicando…" : `Aplicar (${selectedCount.toLocaleString("es-ES")})`}
                 </button>
               )}
             </div>
           </div>
-          {operation === "compare" ? <ComparisonSummary detail={analysis.detail} /> : null}
+          {operation === "compare" && analysis.detail ? <ComparisonSummary detail={analysis.detail} /> : null}
           <div className="preview-table-scroll" onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
             {analysis.rows.length > 0 ? (
               <table className="preview-table">
-                <thead><tr><th>APLICAR</th><th>ARCHIVO</th><th>CAMPO</th><th>ANTES</th><th>DESPUÉS / DETALLE</th></tr></thead>
+                <thead><tr>
+                  <th>APLICAR</th><th>ARCHIVO</th><th>CAMPO</th><th>ANTES</th><th>DESPUÉS / DETALLE</th>
+                  {showLocation ? <th>UBICACIÓN</th> : null}
+                </tr></thead>
                 <tbody>
-                  {virtualRows.top > 0 && <tr aria-hidden="true"><td colSpan={5} style={{ height: virtualRows.top, padding: 0 }} /></tr>}
+                  {virtualRows.top > 0 && <tr aria-hidden="true"><td colSpan={showLocation ? 6 : 5} style={{ height: virtualRows.top, padding: 0 }} /></tr>}
                   {virtualRows.rows.map((row) => (
                     <tr key={row.id} className={row.selected ? "preview-row-selected" : ""}>
-                      <td><input type="checkbox" checked={row.selected} onChange={() => toggleRow(row.id)} aria-label={`Seleccionar ${row.path}`} /></td>
-                      <td title={row.path}>{row.path.split(/[\\/]/).pop() || row.path}<small>{row.path}</small></td>
+                      <td><input type="checkbox" checked={row.selected} onChange={() => toggleRow(row.id)} aria-label={`Seleccionar ${baseName(row.path)}`} /></td>
+                      <td title={row.path}>
+                        <div className="preview-file">
+                          {section === "Carátulas" ? <CoverThumb path={row.path} /> : null}
+                          <span>{baseName(row.path)}</span>
+                        </div>
+                      </td>
                       <td>{row.field || "—"}</td>
-                      <td title={row.before}>{row.before || "—"}</td>
-                      <td title={row.detail}>{row.after || row.detail || "—"}{row.after && row.detail ? <small>{row.detail}</small> : null}</td>
+                      <td title={row.before}>{row.field === "nombre" && row.before
+                        ? <DiffPart value={row.before} other={row.after} side="before" />
+                        : row.before || "—"}</td>
+                      <td title={row.after || row.detail}>{row.field === "nombre" && row.after
+                        ? <DiffPart value={row.after} other={row.before} side="after" />
+                        : row.after || "—"}{row.detail ? <small>{row.detail}</small> : null}</td>
+                      {showLocation ? <td className="location-cell" title={row.path}>{parentDir(row.path) || "—"}</td> : null}
                     </tr>
                   ))}
-                  {virtualRows.bottom > 0 && <tr aria-hidden="true"><td colSpan={5} style={{ height: virtualRows.bottom, padding: 0 }} /></tr>}
+                  {virtualRows.bottom > 0 && <tr aria-hidden="true"><td colSpan={showLocation ? 6 : 5} style={{ height: virtualRows.bottom, padding: 0 }} /></tr>}
                 </tbody>
               </table>
             ) : (
@@ -443,17 +471,36 @@ function FieldChecks({ value, setOption }: { value: string[]; setOption: (key: s
   </div>;
 }
 
-function ComparisonSummary({ detail }: { detail: Record<string, unknown> | null }) {
-  if (!detail) return null;
+function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
   const originalRef = useRef<HTMLAudioElement>(null);
   const convertedRef = useRef<HTMLAudioElement>(null);
   const timeRef = useRef(0);
   const [playing, setPlaying] = useState<"original" | "converted" | null>(null);
   const [playError, setPlayError] = useState("");
+  const [visuals, setVisuals] = useState<{ original?: AudioVisuals; converted?: AudioVisuals }>({});
   const originalPath = String(detail.original ?? "");
   const convertedPath = String(detail.converted ?? "");
   const originalUrl = isTauri() ? convertFileSrc(originalPath) : "";
   const convertedUrl = isTauri() ? convertFileSrc(convertedPath) : "";
+
+  useEffect(() => {
+    if (!isTauri() || !originalPath || !convertedPath) return;
+    let active = true;
+    void Promise.all([
+      invoke<AudioVisuals>("audio_visuals", { path: originalPath, points: 480 }),
+      invoke<AudioVisuals>("audio_visuals", { path: convertedPath, points: 480 }),
+    ])
+      .then(([original, converted]) => {
+        if (active) setVisuals({ original, converted });
+      })
+      .catch(() => {
+        if (active) setVisuals({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [originalPath, convertedPath]);
+
   const maxBytes = Math.max(Number(detail.original_bytes) || 0, Number(detail.converted_bytes) || 0, 1);
   const sizeBars = [
     { label: "Original", bytes: Number(detail.original_bytes) || 0 },
@@ -492,6 +539,12 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> | null 
   return (
     <>
       <div className="comparison-metrics">{metrics.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
+      {(visuals.original || visuals.converted) && (
+        <div className="visual-compare" aria-label="Forma de onda y espectro medio">
+          <AudioGraph label="A · Original" data={visuals.original} tone="original" />
+          <AudioGraph label="B · Opus" data={visuals.converted} tone="converted" />
+        </div>
+      )}
       <div className="comparison-player">
         <div className="size-bars" aria-label="Comparación visual de tamaños">
           {sizeBars.map(({ label, bytes }) => <div key={label}><span>{label}</span><i><b style={{ width: `${(bytes / maxBytes) * 100}%` }} /></i></div>)}
@@ -508,6 +561,126 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> | null 
         {!isTauri() ? <small className="comparison-play-error">La reproducción sincronizada está disponible en la aplicación de escritorio.</small> : null}
       </div>
     </>
+  );
+}
+
+const coverThumbCache = new Map<string, string>();
+
+function CoverThumb({ path }: { path: string }) {
+  const [url, setUrl] = useState(() => coverThumbCache.get(path) ?? "");
+  useEffect(() => {
+    if (url || !isTauri()) return;
+    let active = true;
+    void invoke<{ mime_type: string; data: number[] } | null>("cover_preview", { path, size: 96 })
+      .then((result) => {
+        if (!active || !result) return;
+        const blob = new Blob([new Uint8Array(result.data)], { type: result.mime_type });
+        const objectUrl = URL.createObjectURL(blob);
+        coverThumbCache.set(path, objectUrl);
+        setUrl(objectUrl);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [path, url]);
+  return url
+    ? <img className="cover-thumb" src={url} alt="Carátula embebida" loading="lazy" />
+    : <span className="cover-thumb cover-thumb-empty" aria-hidden="true" />;
+}
+
+function AudioGraph({ label, data, tone }: { label: string; data?: AudioVisuals; tone: "original" | "converted" }) {  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !data) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const ratio = window.devicePixelRatio || 1;
+    const width = canvas.clientWidth || 520;
+    const height = 118;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+
+    const waveHeight = 70;
+    const center = waveHeight / 2;
+    context.fillStyle = tone === "original" ? "#8fb4e8" : "#c7f36b";
+    const bar = width / data.peaks.length;
+    data.peaks.forEach((peak, index) => {
+      const amplitude = Math.max(0.5, peak * (center - 4));
+      context.fillRect(index * bar, center - amplitude, Math.max(1, bar * 0.7), amplitude * 2);
+    });
+
+    context.strokeStyle = "rgba(255,255,255,.08)";
+    context.beginPath();
+    context.moveTo(0, waveHeight + 4);
+    context.lineTo(width, waveHeight + 4);
+    context.stroke();
+
+    const spectrumTop = waveHeight + 12;
+    const spectrumHeight = height - spectrumTop;
+    const gradient = context.createLinearGradient(0, spectrumTop + spectrumHeight, 0, spectrumTop);
+    gradient.addColorStop(0, tone === "original" ? "rgba(143,180,232,.25)" : "rgba(199,243,107,.25)");
+    gradient.addColorStop(1, tone === "original" ? "rgba(143,180,232,.85)" : "rgba(199,243,107,.85)");
+    context.fillStyle = gradient;
+    context.beginPath();
+    context.moveTo(0, height);
+    data.spectrum.forEach((value, index) => {
+      const x = (index / (data.spectrum.length - 1)) * width;
+      const y = spectrumTop + spectrumHeight - value * spectrumHeight;
+      context.lineTo(x, y);
+    });
+    context.lineTo(width, height);
+    context.closePath();
+    context.fill();
+  }, [data, tone]);
+
+  return (
+    <figure className="audio-graph">
+      <figcaption>
+        <span>{label}</span>
+        {data ? <small>{data.duration_seconds > 0 ? `${formatClock(data.duration_seconds)} · ${(data.sample_rate / 1000).toFixed(1)} kHz` : "Sin datos"}</small> : <small>Analizando…</small>}
+      </figcaption>
+      <canvas ref={canvasRef} height={118} aria-label={`${label}: forma de onda y espectro medio`} />
+    </figure>
+  );
+}
+
+function formatClock(seconds: number): string {
+  const total = Math.round(seconds);
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  return `${minutes}:${String(rest).padStart(2, "0")}`;
+}
+
+function baseName(path: string): string {
+  const index = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  return path.slice(index + 1) || path;
+}
+
+function parentDir(path: string): string {
+  const index = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  return index > 0 ? path.slice(0, index) : "";
+}
+
+/** Resalta únicamente la parte que cambia entre dos nombres. */
+function DiffPart({ value, other, side }: { value: string; other: string; side: "before" | "after" }) {
+  const min = Math.min(value.length, other.length);
+  let prefix = 0;
+  while (prefix < min && value[prefix] === other[prefix]) prefix += 1;
+  let suffix = 0;
+  while (suffix < min - prefix && value[value.length - 1 - suffix] === other[other.length - 1 - suffix]) {
+    suffix += 1;
+  }
+  const middle = value.slice(prefix, value.length - suffix);
+  return (
+    <span className="name-diff">
+      {value.slice(0, prefix)}
+      {middle ? <mark className={side === "before" ? "diff-removed" : "diff-added"}>{middle}</mark> : null}
+      {value.slice(value.length - suffix)}
+    </span>
   );
 }
 

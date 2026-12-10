@@ -1,6 +1,6 @@
 # Progreso de OpusMate
 
-Actualizado: 2026-12-09
+Actualizado: 2026-12-10
 
 ## Alcance y decisiones
 
@@ -48,7 +48,7 @@ de reglas.
 | 0. Auditoría | Hecha | Auditados módulos, tests, README y reglas. Se identificaron 32 módulos y 31 archivos de tests anteriores. |
 | 1. Núcleo + CLI | Hecha | Funciones de la matriz disponibles en core y CLI. Última validación: 70 tests core + 5 CLI; clippy estricto y fmt correctos. |
 | 2. Comandos Tauri | Hecha | Operaciones de herramientas, biblioteca paginada, conversión con cancelación y eventos por archivo; permisos de vista previa limitados a audios seleccionados. |
-| 3. Interfaz React | Parcial | Herramientas del core, biblioteca con paginación/filtros/orden, comparación A/B y ajustes están conectados. Quedan waveform/espectrograma, throughput en vivo y algunos detalles de cobertura visual. |
+| 3. Interfaz React | Hecha | Herramientas del core, biblioteca paginada/filtrada/virtualizada, comparación A/B con forma de onda y espectro, miniaturas de carátulas, progreso global y ajustes están conectados. |
 | 4. Limpieza y cierre | Hecha | CI/release NSIS, descarga de FFmpeg LGPL al compilar, recurso/licencia empaquetados; instalador reconstruido e inicio verificado. |
 
 ### Continuación de interfaz
@@ -56,9 +56,21 @@ de reglas.
 | Etapa | Estado | Resultado / pendiente |
 |---|---|---|
 | 1. Selección de archivos y carpetas | Hecha | `tauri-plugin-dialog`, análisis recursivo en `opusmate-core`, rutas compartidas entre secciones, recents en almacenamiento local, memoria de salida, carpeta `opus`, contador/tamaño/ignorados, validación de rutas escritas y mostrar resultados en el explorador. |
-| 2. Secciones completas | Parcial | Comparar, marcas de agua, metadatos, carátulas, duplicados, playlists, CUE, organizar, corruptos e informes tienen análisis/aplicación conectados. Faltan miniaturas seleccionables de búsqueda online y waveform/espectrograma; la cola muestra ETA aproximado, no velocidad instantánea. |
-| 3. Pulido | Parcial | Ctrl+K, atajos, tema, guía inicial, toasts, biblioteca virtualizada y navegación accesible implementados. Falta persistir tamaño/posición de ventana y completar revisión de tooltips/teclado en escritorio. |
+| 2. Secciones completas | Hecha | Comparar, marcas de agua, metadatos, carátulas, duplicados, playlists, CUE, organizar, corruptos e informes tienen análisis/aplicación conectados, con miniaturas seleccionables, forma de onda/espectro y progreso global con velocidad y ETA. |
+| 3. Pulido | Hecha | Ctrl+K, atajos, tema, guía inicial, toasts con deshacer, biblioteca virtualizada, navegación accesible y persistencia de tamaño/posición de ventana. |
 | 4. FFmpeg y distribución | Hecha | Se descarga FFmpeg LGPL 8.1 en preparación del build, se empaqueta como recurso con su aviso, se respeta la ruta configurable y existe fallback a PATH. CI/release NSIS configurados; instalador e inicio verificados localmente. |
+
+## Cierre 0.3.0
+
+| Etapa | Estado | Resultado |
+|---|---|---|
+| 0A. Rutas Windows | Hecha | `paths.rs` centraliza `dunce::canonicalize`, limpieza de `\\?\`/`\\?\UNC\` y `to_display`; usado en selección, biblioteca, pipeline, backup, conversión, organización, playlists y Tauri. Tests de espacios, tildes y rutas verbatim. Tablas con nombre corto, tooltip, columna «Ubicación» y diff de renombrado. |
+| 0B. Progreso global | Hecha | `ProgressSink` en core y `task-progress` en Tauri con tarea, actual, completados/total, %, velocidad, ETA y cancelación. Barra global a los 300 ms, visible en todas las secciones, resumen final con deshacer. Botones con spinner/desactivados y tablas virtualizadas. |
+| 1. Sin consola | Hecha | `windows_subsystem` en release y `CREATE_NO_WINDOW` para FFmpeg, ffprobe, fpcalc y explorador mediante `process.rs`. |
+| 2. Portátil | Hecha | `storage.rs` decide `./data` con `portable.flag` o carpeta `data`, o AppData si no. Configuración, SQLite, caché, backups y estado de ventana usan esa raíz. `npm run build:portable` genera `OpusMate-portable.zip`; release publica portátil como principal y NSIS como alternativa. |
+| 3. Interfaz | Hecha | Biblioteca unificada en un bloque con selector, arrastre y un botón; contadores reales o «—»; sidebar con datos; layout sin desbordamiento horizontal; tablas con scroll interno; tamaño/posición persistidos. |
+| 4. Pendientes | Hecha | Forma de onda y espectro medio en Comparar; miniaturas seleccionables en Carátulas; biblioteca virtualizada; análisis > aplicar con confirmación y deshacer en las herramientas. |
+| 5. Cierre | Hecha | Versión 0.3.0, README y CHANGELOG actualizados, validación completa y builds de release/portátil. |
 
 ## Portado y pendientes
 
@@ -72,13 +84,13 @@ de reglas.
 - Se eliminaron la CLI y los scripts de compilación anteriores, el paquete de
   aplicación y sus tests, los entornos/cachés, los artefactos de empaquetado y
   los benchmarks auxiliares.
-- Las funciones principales del core están expuestas en la app; la vista
-  comparativa aún no dibuja waveform/espectrograma y la cola no informa
-  throughput instantáneo (el ETA es aproximado por archivos completados).
+- La vista comparativa ya dibuja forma de onda y espectro medio; la cola global
+  informa velocidad y ETA reales del conjunto y el archivo actual.
 - FFmpeg se descarga desde FFmpeg-Builds durante la preparación del build. El
-  binario no se guarda en Git; el instalador incluye `FFMPEG-LICENSE.txt`.
-  Antes de una publicación pública debe verificarse la obligación de
-  distribuir fuentes/avisos para el paquete y sus componentes exactos.
+  binario no se guarda en Git; el portátil y el instalador incluyen
+  `FFMPEG-LICENSE.txt`. Antes de una publicación pública debe verificarse la
+  obligación de distribuir fuentes/avisos para el paquete y sus componentes
+  exactos.
 - El A/B usa el protocolo de recursos con scope vacío al inicio; solo las
   pistas aceptadas por el selector compartido se autorizan dinámicamente.
 - El instalador NSIS se instaló en una carpeta temporal; se verificaron
@@ -100,13 +112,16 @@ domina el tiempo de conversión.
 
 ## Última validación
 
-- `cargo test --workspace`: 73 core + 5 CLI + 2 app, todo correcto.
+- `cargo test --workspace`: 80 core + 5 CLI + 4 app, todo correcto.
 - `cargo clippy --workspace --all-targets -- -D warnings`: correcto.
 - `cargo fmt --all -- --check`: correcto.
 - `npm run lint` y `npm run build`: correctos.
-- `npm run prepare:ffmpeg`: descargó y validó el binario y aviso LGPL; FFmpeg
-  respondió con su versión n8.1.4.
-- `npm run tauri build`: generó el instalador NSIS de 45.46 MiB con FFmpeg
-  incluido; el instalador se probó instalándolo y arrancando la app.
-- La búsqueda final no encontró fuentes ni referencias a las herramientas de
-  desarrollo y empaquetado retiradas.
+- `npm run prepare:ffmpeg`: binario y aviso LGPL preparados; FFmpeg n8.1.4.
+- `npm run build:portable`: genera `OpusMate-portable.zip` con ejecutable,
+  FFmpeg, licencia, `LEEME.txt` y `portable.flag`.
+- `npm run tauri build --bundles nsis`: genera
+  `target\release\bundle\nsis\OpusMate_0.3.0_x64-setup.exe` (45.53 MiB).
+- El paquete portátil se probó extrayéndolo en otra carpeta y comprobando que
+  abre sin consola y crea `./data` con configuración y SQLite.
+- El instalador NSIS 0.3.0 se instaló en silencio en una carpeta temporal,
+  arrancó correctamente y se desinstaló sin dejar el ejecutable.

@@ -26,18 +26,18 @@ La lógica compartida vive en `opusmate-core`, independiente de Tauri.
 
 ## Requisitos
 
-- Rust estable 1.85 o posterior.
+- Rust estable 1.88 o posterior.
 - Node.js 22 y npm para la app.
 - FFmpeg en el `PATH` para usar la CLI. El instalador de escritorio incluye
   una compilación LGPL y también permite elegir otro ejecutable en Ajustes.
 - `fpcalc` de Chromaprint es opcional; solo se necesita para búsqueda por
   huella acústica. Si falta, la CLI informa cómo instalarlo.
 
-El instalador descarga FFmpeg durante la compilación mediante
+El build de escritorio descarga FFmpeg durante la compilación mediante
 `npm run prepare:ffmpeg`; el binario no se guarda en Git. Se usa el paquete
 Windows x64 LGPL 8.1 de
 [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases), y
-se incluye su `LICENSE.txt` dentro de los recursos instalados. Antes de
+se incluye su `LICENSE.txt` tanto en el portátil como en el instalador. Antes de
 redistribuir, hay que verificar las obligaciones de avisos, fuentes y
 componentes de esa compilación; incluir el aviso por sí solo no sustituye esas
 obligaciones. Las compilaciones LGPL y GPL tienen condiciones distintas: si se
@@ -61,13 +61,26 @@ npm ci
 npm run tauri dev
 ```
 
-Compila el instalador NSIS de Windows:
+Compila el paquete portátil (recomendado para publicar):
+
+```powershell
+npm run build:portable
+```
+
+Se genera `apps\opusmate-app\src-tauri\target\OpusMate-portable.zip` con
+`opusmate-app.exe`, FFmpeg LGPL, su aviso de licencia, `LEEME.txt` y
+`portable.flag`. Descomprime la carpeta en cualquier ubicación y ejecuta
+`opusmate-app.exe`; configuración, base de datos, caché, copias de seguridad y
+tamaño/posición de la ventana se guardan en `./data` junto al ejecutable.
+
+Compila también el instalador NSIS alternativo:
 
 ```powershell
 npm run tauri build
 ```
 
-El instalador se genera bajo `apps\opusmate-app\src-tauri\target\release\bundle`.
+El instalador se genera bajo `target\release\bundle\nsis` en la raíz del
+repositorio.
 
 ## Uso de la CLI
 
@@ -102,15 +115,38 @@ El archivo [`rules.example.toml`](rules.example.toml) contiene patrones de
 limpieza, reglas de marcas de agua y normalización de texto. Las pruebas del
 core verifican que ambas secciones pueden cargarse desde el mismo archivo.
 
+## Instalación y modo portátil
+
+La descarga principal es `OpusMate-portable.zip`. Descomprímela donde quieras,
+idealmente en una carpeta con permisos de escritura, y ejecuta
+`opusmate-app.exe`. La interfaz va incluida en el ejecutable: no abre servidores
+ni depende de `127.0.0.1`. Si aparecen archivos multimedia de ejemplo o
+subcarpetas, puedes usar la carpeta que prefieras; los datos propios de la app
+quedan en `data`.
+
+Windows puede mostrar SmartScreen la primera vez porque el archivo no está
+firmado. Pulsa **Más información** y después **Ejecutar de todas formas**.
+
+El instalador NSIS es la alternativa si prefieres accesos directos y
+desinstalador. En ese modo los datos viven en AppData; en el paquete portátil
+viven junto al ejecutable.
+
 ## Aplicación de escritorio
 
 La app tiene navegación para Convertir, Comparar, Biblioteca, Marcas de agua,
-Metadatos, Carátulas, Duplicados y Ajustes. En el estado actual están conectadas
-la biblioteca incremental y la conversión individual; las otras secciones son
-marcadores de posición y todavía no exponen todas las operaciones del core.
-La lista de biblioteca está limitada a 500 filas y aún no está virtualizada.
-El progreso de conversión emite estados de inicio y final, y FFmpeg admite
-cancelación; aún falta progreso granular con velocidad y tiempo restante.
+Metadatos, Carátulas, Duplicados y Ajustes. Todas las herramientas se ejecutan
+en segundo plano con barra de progreso global, archivo actual, velocidad, tiempo
+restante y cancelación real; la interfaz sigue siendo navegable mientras tanto.
+
+- La biblioteca es incremental, paginada y virtualizada, con filtros, orden y
+  búsqueda.
+- La vista previa de cada herramienta muestra el nombre del archivo y reserva
+  la ruta completa para el tooltip y la columna opcional «Ubicación».
+- Comparar dibuja forma de onda y espectro medio de original y conversión,
+  además de la escucha A/B sincronizada.
+- Carátulas muestra miniaturas seleccionables de las imágenes embebidas.
+- Las tareas muestran un resumen al terminar con acción de deshacer cuando la
+  operación es recuperable.
 
 ![Placeholder de captura de la app](docs/opusmate-gui-placeholder.svg)
 
@@ -153,7 +189,7 @@ conversión está dominada principalmente por la espera de FFmpeg.
 ## Licencias
 
 OpusMate se distribuye bajo MIT (ver [LICENSE](LICENSE)). FFmpeg y Chromaprint
-son proyectos independientes. El instalador incorpora FFmpeg LGPL y su aviso
-de licencia; una compilación con opciones GPL requiere cumplir GPL en lugar de
-LGPL. Consulta [FFmpeg Legal](https://ffmpeg.org/legal.html) y el archivo
+son proyectos independientes. El paquete portátil y el instalador incorporan
+FFmpeg LGPL y su aviso de licencia; una compilación con opciones GPL requiere
+cumplir GPL en lugar de LGPL. Consulta [FFmpeg Legal](https://ffmpeg.org/legal.html) y el archivo
 `FFMPEG-LICENSE.txt` que acompaña al instalador. No se redistribuye `rsgain`.

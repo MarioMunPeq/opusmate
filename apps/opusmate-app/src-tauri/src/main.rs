@@ -1,7 +1,10 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use opusmate_core::bitrate::BitrateChoice;
 use opusmate_core::config::{Config, load_config, save_config};
@@ -9,19 +12,181 @@ use opusmate_core::convert::{ConversionOptions, ConversionResult, convert_file_w
 use opusmate_core::formats::{AudioFormat, OutputFormat};
 use opusmate_core::library::{
     LibraryEntry, LibraryScanSummary, LibraryStats, library_stats, list_library_filtered_page,
-    scan_library,
+    scan_library_with_progress,
 };
+use opusmate_core::progress::ProgressSink;
 use opusmate_core::selection::{PathValidation, SelectionSummary, inspect_paths, validate_path};
 use serde::Deserialize;
 use serde_json::Value;
 use tauri::{Emitter, Manager, State};
 
+mod storage;
 mod tools;
 
 #[derive(Default)]
 struct AppState {
     operations: Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>,
     undo: Mutex<Option<tools::ToolUndo>>,
+}
+
+fn register_job(state: &State<'_, AppState>, job_id: &str) -> Result<Arc<AtomicBool>, String> {
+    let token = Arc::new(AtomicBool::new(false));
+    let mut operations = state
+        .operations
+        .lock()
+        .map_err(|_| "No se pudo acceder al estado de operaciones.".to_owned())?;
+    if operations.contains_key(job_id) {
+        return Err("Ya hay una operación con ese identificador.".to_owned());
+    }
+    operations.insert(job_id.to_owned(), Arc::clone(&token));
+    Ok(token)
+}
+
+fn unregister_job(state: &State<'_, AppState>, job_id: &str) {
+    if let Ok(mut operations) = state.operations.lock() {
+        operations.remove(job_id);
+    }
+}
+
+struct TaskProgress {
+    app: tauri::AppHandle,
+    job_id: String,
+    task: String,
+    started: Instant,
+    cancel: Arc<AtomicBool>,
+    last: Mutex<(usize, usize, String)>,
+    emit_lock: Mutex<Option<Instant>>,
+}
+
+impl TaskProgress {
+    fn new(
+        app: tauri::AppHandle,
+        job_id: String,
+        task: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            app,
+            job_id,
+            task: task.to_owned(),
+            started: Instant::now(),
+            cancel,
+            last: Mutex::new((0, 0, String::new())),
+            emit_lock: Mutex::new(None),
+        })
+    }
+
+    fn start(&self, total: usize) {
+        self.emit(0, total, "", "running", None, false);
+    }
+
+    fn finish(&self, summary: String, undo: bool) {
+        let (done, total, current) = self
+            .last
+            .lock()
+            .map(|last| last.clone())
+            .unwrap_or_default();
+        self.emit(done, total, &current, "finished", Some(summary), undo);
+    }
+
+    fn fail(&self, message: &str) {
+        let (done, total, current) = self
+            .last
+            .lock()
+            .map(|last| last.clone())
+            .unwrap_or_default();
+        self.emit(
+            done,
+            total,
+            &current,
+            "error",
+            Some(message.to_owned()),
+            false,
+        );
+    }
+
+    fn cancel(&self) {
+        let (done, total, current) = self
+            .last
+            .lock()
+            .map(|last| last.clone())
+            .unwrap_or_default();
+        self.emit(
+            done,
+            total,
+            &current,
+            "cancelled",
+            Some("Operación cancelada.".to_owned()),
+            false,
+        );
+    }
+
+    fn emit(
+        &self,
+        done: usize,
+        total: usize,
+        current: &str,
+        stage: &str,
+        summary: Option<String>,
+        undo_available: bool,
+    ) {
+        let elapsed_ms = self.started.elapsed().as_millis() as u64;
+        let elapsed_seconds = (elapsed_ms as f64 / 1000.0).max(0.001);
+        let speed = done as f64 / elapsed_seconds;
+        let eta = if done > 0 && total > done {
+            Some((total - done) as f64 / speed)
+        } else {
+            None
+        };
+        let percent = if total > 0 {
+            (done as f64 / total as f64 * 100.0).clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        let _ = self.app.emit(
+            "task-progress",
+            serde_json::json!({
+                "jobId": self.job_id,
+                "task": self.task,
+                "done": done,
+                "total": total,
+                "percent": percent,
+                "current": current,
+                "elapsedMs": elapsed_ms,
+                "speedPerSecond": speed,
+                "etaSeconds": eta,
+                "stage": stage,
+                "summary": summary,
+                "undoAvailable": undo_available
+            }),
+        );
+    }
+}
+
+impl ProgressSink for TaskProgress {
+    fn update(&self, done: usize, total: usize, current: &std::path::Path) {
+        let current = opusmate_core::paths::to_display(current);
+        if let Ok(mut last) = self.last.lock() {
+            *last = (done, total, current.clone());
+        }
+        let final_update = total > 0 && done + 1 >= total;
+        let should_emit = if let Ok(mut emitted) = self.emit_lock.lock() {
+            let due = emitted.is_none_or(|instant| instant.elapsed() >= Duration::from_millis(100));
+            if due || final_update {
+                *emitted = Some(Instant::now());
+            }
+            due || final_update
+        } else {
+            true
+        };
+        if should_emit {
+            self.emit(done, total, &current, "running", None, false);
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
 }
 
 #[derive(Deserialize)]
@@ -41,15 +206,49 @@ struct QueueConversionOptions {
 
 #[tauri::command]
 async fn scan_music_library(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
     folder: String,
     database: String,
 ) -> Result<LibraryScanSummary, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        scan_library(&PathBuf::from(folder), &PathBuf::from(database))
-            .map_err(|error| error.to_string())
+    let token = register_job(&state, &job_id)?;
+    let progress = TaskProgress::new(app, job_id.clone(), "Analizar biblioteca", token);
+    progress.start(0);
+    let task_progress = Arc::clone(&progress);
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        scan_library_with_progress(
+            &PathBuf::from(folder),
+            &PathBuf::from(database),
+            task_progress.as_ref(),
+        )
     })
-    .await
-    .map_err(|error| format!("Falló la tarea de escaneo: {error}"))?
+    .await;
+    unregister_job(&state, &job_id);
+    match task {
+        Ok(Ok(summary)) => {
+            progress.finish(
+                format!(
+                    "{} archivos analizados ({} nuevos, {} modificados).",
+                    summary.total, summary.added, summary.updated
+                ),
+                false,
+            );
+            Ok(summary)
+        }
+        Ok(Err(error)) => {
+            if matches!(error, opusmate_core::CoreError::Cancelled) {
+                progress.cancel();
+            } else {
+                progress.fail(&error.to_string());
+            }
+            Err(error.to_string())
+        }
+        Err(error) => {
+            progress.fail(&error.to_string());
+            Err(format!("Falló la tarea de escaneo: {error}"))
+        }
+    }
 }
 
 #[tauri::command]
@@ -90,32 +289,75 @@ async fn list_library_tracks(
 #[tauri::command]
 async fn analyze_tool(
     app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
     operation: String,
     paths: Vec<String>,
     mut options: Value,
 ) -> Result<tools::ToolAnalysis, String> {
     apply_ffmpeg_default(&app, &mut options)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
-        tools::analyze(&operation, &paths, &options).map_err(|error| error.to_string())
+    apply_storage_defaults(&app, &mut options)?;
+    let token = register_job(&state, &job_id)?;
+    let progress = TaskProgress::new(app, job_id.clone(), "Analizar", token);
+    progress.start(paths.len());
+    let task_progress = Arc::clone(&progress);
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        let paths = paths
+            .into_iter()
+            .map(|path| PathBuf::from(opusmate_core::paths::clean_path_string(&path)))
+            .collect::<Vec<_>>();
+        tools::analyze_with_progress(&operation, &paths, &options, task_progress.as_ref())
     })
-    .await
-    .map_err(|error| format!("Falló el análisis: {error}"))?
+    .await;
+    unregister_job(&state, &job_id);
+    match task {
+        Ok(Ok(result)) => {
+            progress.finish(result.summary.clone(), false);
+            Ok(result)
+        }
+        Ok(Err(error)) => {
+            if matches!(error, opusmate_core::CoreError::Cancelled) {
+                progress.cancel();
+            } else {
+                progress.fail(&error.to_string());
+            }
+            Err(error.to_string())
+        }
+        Err(error) => {
+            progress.fail(&error.to_string());
+            Err(format!("Falló el análisis: {error}"))
+        }
+    }
 }
 
 #[tauri::command]
 async fn apply_tool(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
+    job_id: String,
     operation: String,
     changes: Vec<tools::ToolChange>,
     mut options: Value,
 ) -> Result<Value, String> {
     apply_ffmpeg_default(&app, &mut options)?;
-    let task =
-        tauri::async_runtime::spawn_blocking(move || tools::apply(&operation, &changes, &options))
-            .await
-            .map_err(|error| format!("Falló la tarea de aplicación: {error}"))?;
+    apply_storage_defaults(&app, &mut options)?;
+    let selected_count = changes.iter().filter(|change| change.selected).count();
+    let token = register_job(&state, &job_id)?;
+    let progress = TaskProgress::new(app, job_id.clone(), "Aplicar", token);
+    progress.start(selected_count);
+    let task_progress = Arc::clone(&progress);
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        tools::apply_with_progress(&operation, &changes, &options, task_progress.as_ref())
+    })
+    .await;
+    unregister_job(&state, &job_id);
+    let task = match task {
+        Ok(task) => task,
+        Err(error) => {
+            progress.fail(&error.to_string());
+            return Err(format!("Falló la tarea de aplicación: {error}"));
+        }
+    };
 
     match task {
         Ok((result, undo)) => {
@@ -123,6 +365,13 @@ async fn apply_tool(
                 .undo
                 .lock()
                 .map_err(|_| "No se pudo guardar la acción de deshacer.".to_owned())? = Some(undo);
+            progress.finish(
+                format!(
+                    "{selected_count} cambio(s) aplicados en {:.1} s.",
+                    progress.started.elapsed().as_secs_f64()
+                ),
+                true,
+            );
             Ok(result)
         }
         Err(failure) => {
@@ -132,6 +381,11 @@ async fn apply_tool(
                     .lock()
                     .map_err(|_| "No se pudo guardar la acción de deshacer.".to_owned())? =
                     Some(failure.undo);
+            }
+            if failure.message.contains("cancelada") {
+                progress.cancel();
+            } else {
+                progress.fail(&failure.message);
             }
             Err(failure.message)
         }
@@ -164,13 +418,14 @@ async fn undo_last_operation(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn app_paths(app: tauri::AppHandle) -> Result<storage::AppPaths, String> {
+    storage::resolve(&app)
+}
+
+#[tauri::command]
 fn load_app_settings(app: tauri::AppHandle) -> Result<Config, String> {
-    let path = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| format!("No se pudo ubicar la configuración: {error}"))?
-        .join("config.toml");
-    load_config(&path).map_err(|error| error.to_string())
+    let paths = storage::resolve(&app)?;
+    load_config(Path::new(&paths.config)).map_err(|error| error.to_string())
 }
 
 fn default_ffmpeg_path(
@@ -179,6 +434,16 @@ fn default_ffmpeg_path(
 ) -> Result<PathBuf, String> {
     if let Some(path) = configured.filter(|path| !path.trim().is_empty()) {
         return Ok(PathBuf::from(path));
+    }
+
+    // En modo portátil FFmpeg viaja junto al ejecutable.
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(directory) = executable.parent()
+    {
+        let portable_ffmpeg = directory.join("ffmpeg.exe");
+        if portable_ffmpeg.is_file() {
+            return Ok(portable_ffmpeg);
+        }
     }
 
     let bundled = app
@@ -212,16 +477,56 @@ fn apply_ffmpeg_default(app: &tauri::AppHandle, options: &mut Value) -> Result<(
     Ok(())
 }
 
+fn apply_storage_defaults(app: &tauri::AppHandle, options: &mut Value) -> Result<(), String> {
+    let paths = storage::resolve(app)?;
+    if !options.is_object() {
+        *options = Value::Object(Default::default());
+    }
+    let object = options
+        .as_object_mut()
+        .ok_or_else(|| "No se pudieron preparar las opciones de almacenamiento.".to_owned())?;
+    let cache = PathBuf::from(&paths.cache_dir).join("cover-cache.sqlite3");
+    object
+        .entry("cacheDatabase")
+        .or_insert_with(|| Value::String(cache.to_string_lossy().into_owned()));
+    object
+        .entry("backupDirectory")
+        .or_insert_with(|| Value::String(paths.backups_dir.clone()));
+    Ok(())
+}
+
 #[tauri::command]
 fn save_app_settings(app: tauri::AppHandle, config: Config) -> Result<(), String> {
-    let path = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| format!("No se pudo ubicar la configuración: {error}"))?
-        .join("config.toml");
-    save_config(&config, &path)
+    let paths = storage::resolve(&app)?;
+    save_config(&config, Path::new(&paths.config))
         .map(|_| ())
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn cover_preview(
+    path: String,
+    size: u32,
+) -> Result<Option<opusmate_core::covers::CoverImage>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(opusmate_core::paths::clean_path_string(&path));
+        opusmate_core::covers::cover_preview(&path, size).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("Falló la miniatura de carátula: {error}"))?
+}
+
+#[tauri::command]
+async fn audio_visuals(
+    path: String,
+    points: usize,
+) -> Result<opusmate_core::visuals::AudioVisuals, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(opusmate_core::paths::clean_path_string(&path));
+        opusmate_core::visuals::audio_visuals(&path, points).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("Falló el análisis visual: {error}"))?
 }
 
 #[tauri::command]
@@ -245,23 +550,26 @@ async fn inspect_selection(
 
 #[tauri::command]
 fn validate_manual_path(path: String) -> Result<PathValidation, String> {
-    validate_path(&PathBuf::from(path)).map_err(|error| error.to_string())
+    validate_path(&PathBuf::from(opusmate_core::paths::clean_path_string(
+        &path,
+    )))
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 fn show_in_explorer(path: String) -> Result<(), String> {
-    let path = PathBuf::from(path);
+    let path = PathBuf::from(opusmate_core::paths::clean_path_string(&path));
     if !path.exists() {
         return Err(format!("No existe la ruta: {}", path.display()));
     }
 
     #[cfg(target_os = "windows")]
     let result = if path.is_dir() {
-        std::process::Command::new("explorer.exe")
+        opusmate_core::process::new_command("explorer.exe")
             .arg(&path)
             .spawn()
     } else {
-        std::process::Command::new("explorer.exe")
+        opusmate_core::process::new_command("explorer.exe")
             .arg(format!("/select,{}", path.display()))
             .spawn()
     };
@@ -299,17 +607,7 @@ async fn convert_track(
     format: String,
     bitrate_kbps: u16,
 ) -> Result<ConversionResult, String> {
-    let token = Arc::new(AtomicBool::new(false));
-    {
-        let mut operations = state
-            .operations
-            .lock()
-            .map_err(|_| "No se pudo acceder al estado de operaciones.".to_owned())?;
-        if operations.contains_key(&job_id) {
-            return Err("Ya hay una operación con ese identificador.".to_owned());
-        }
-        operations.insert(job_id.clone(), Arc::clone(&token));
-    }
+    let token = register_job(&state, &job_id)?;
 
     let output_format = match format.as_str() {
         "opus" => OutputFormat::Opus,
@@ -336,8 +634,8 @@ async fn convert_track(
         );
         convert_file_with_cancel(
             &ConversionOptions {
-                source: PathBuf::from(source),
-                destination: PathBuf::from(destination),
+                source: PathBuf::from(opusmate_core::paths::clean_path_string(&source)),
+                destination: PathBuf::from(opusmate_core::paths::clean_path_string(&destination)),
                 format: output_format,
                 quality: BitrateChoice::Preset(bitrate_kbps),
                 source_kbps: None,
@@ -412,23 +710,20 @@ async fn convert_queue(
         return Err("Elige una carpeta de salida o activa la subcarpeta /opus.".to_owned());
     }
 
-    let token = Arc::new(AtomicBool::new(false));
-    {
-        let mut operations = state
-            .operations
-            .lock()
-            .map_err(|_| "No se pudo acceder al estado de operaciones.".to_owned())?;
-        if operations.contains_key(&job_id) {
-            return Err("Ya hay una operación con ese identificador.".to_owned());
-        }
-        operations.insert(job_id.clone(), Arc::clone(&token));
-    }
+    let total_sources = sources.len();
+    let token = register_job(&state, &job_id)?;
+    let progress = TaskProgress::new(app.clone(), job_id.clone(), "Convertir", Arc::clone(&token));
+    progress.start(total_sources);
 
     let app_for_task = app.clone();
     let event_job_id = job_id.clone();
+    let task_progress = Arc::clone(&progress);
     let ffmpeg_path = default_ffmpeg_path(&app, ffmpeg.as_deref())?;
     let task = tauri::async_runtime::spawn_blocking(move || {
-        let sources = sources.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+        let sources = sources
+            .into_iter()
+            .map(|path| PathBuf::from(opusmate_core::paths::clean_path_string(&path)))
+            .collect::<Vec<_>>();
         let total = sources.len();
         let output_root = PathBuf::from(output_directory);
         let ffmpeg = ffmpeg_path;
@@ -467,6 +762,7 @@ async fn convert_queue(
                 destinations.insert(destination.clone());
             }
 
+            task_progress.update(index, total, source);
             let _ = app_for_task.emit(
                 "conversion-progress",
                 serde_json::json!({
@@ -527,6 +823,7 @@ async fn convert_queue(
                 }),
             };
             items.push(item);
+            task_progress.update(items.len(), total, source);
             let _ = app_for_task.emit(
                 "conversion-progress",
                 serde_json::json!({
@@ -550,13 +847,14 @@ async fn convert_queue(
     })
     .await
     .map_err(|error| format!("Falló la cola de conversión: {error}"))?;
-
-    state
-        .operations
-        .lock()
-        .map_err(|_| "No se pudo limpiar el estado de operaciones.".to_owned())?
-        .remove(&job_id);
-    let result = task?;
+    unregister_job(&state, &job_id);
+    let result = match task {
+        Ok(result) => result,
+        Err(error) => {
+            progress.fail(&error);
+            return Err(error);
+        }
+    };
     let created = result
         .get("items")
         .and_then(serde_json::Value::as_array)
@@ -569,12 +867,29 @@ async fn convert_queue(
                 .map(PathBuf::from)
         })
         .collect::<Vec<_>>();
-    if !created.is_empty() {
+    let undo_available = !created.is_empty();
+    if undo_available {
         *state
             .undo
             .lock()
             .map_err(|_| "No se pudo guardar la acción de deshacer.".to_owned())? =
             Some(tools::ToolUndo::from_created(created));
+    }
+    let completed = result
+        .get("completed")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or_default();
+    let cancelled = result
+        .get("cancelled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    if cancelled {
+        progress.cancel();
+    } else {
+        progress.finish(
+            format!("{completed} archivo(s) convertidos; {total_sources} en total.",),
+            undo_available,
+        );
     }
     Ok(result)
 }
@@ -596,7 +911,39 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            if let Ok(paths) = storage::resolve(&handle)
+                && let Some(window) = app.get_webview_window("main")
+                && let Some(state) = storage::load_window_state(Path::new(&paths.window_state))
+            {
+                let _ = window.set_size(tauri::PhysicalSize::new(state.width, state.height));
+                let _ = window.set_position(tauri::PhysicalPosition::new(state.x, state.y));
+                if state.maximized {
+                    let _ = window.maximize();
+                }
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event
+                && let Ok(paths) = storage::resolve(window.app_handle())
+            {
+                let maximized = window.is_maximized().unwrap_or(false);
+                let size = window.inner_size().unwrap_or_default();
+                let position = window.outer_position().unwrap_or_default();
+                let state = storage::WindowState {
+                    x: position.x,
+                    y: position.y,
+                    width: size.width,
+                    height: size.height,
+                    maximized,
+                };
+                let _ = storage::save_window_state(Path::new(&paths.window_state), &state);
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            app_paths,
             scan_music_library,
             get_library_stats,
             list_library_tracks,
@@ -605,6 +952,8 @@ fn main() {
             undo_last_operation,
             load_app_settings,
             save_app_settings,
+            audio_visuals,
+            cover_preview,
             inspect_selection,
             validate_manual_path,
             show_in_explorer,

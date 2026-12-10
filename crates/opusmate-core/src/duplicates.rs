@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::audio_analysis::probe_audio_info;
 
@@ -145,7 +144,7 @@ fn group_by_duration(paths: &[PathBuf], tolerance_seconds: f64) -> Result<Vec<Du
 
 fn fingerprint_file(path: &Path, executable: Option<&Path>) -> Result<String> {
     let executable = executable.unwrap_or_else(|| Path::new("fpcalc"));
-    let output = Command::new(executable)
+    let output = crate::process::new_command(executable)
         .arg("-json")
         .arg(path)
         .output()

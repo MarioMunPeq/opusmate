@@ -1,6 +1,5 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use ebur128::{EbuR128, Mode};
 use rustfft::FftPlanner;
@@ -347,7 +346,7 @@ fn analyze_with_ffmpeg(path: &Path, ffmpeg: &Path) -> Result<AudioAnalysis> {
         .map_err(|error| {
             CoreError::Metadata(format!("No se pudo preparar audio temporal: {error}"))
         })?;
-    let output = Command::new(ffmpeg)
+    let output = crate::process::new_command(ffmpeg)
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(path)
         .args([

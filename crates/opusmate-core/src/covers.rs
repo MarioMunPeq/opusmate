@@ -14,11 +14,11 @@ use crate::{CoreError, Result};
 
 const MUSICBRAINZ_API: &str = "https://musicbrainz.org/ws/2/release/";
 const COVER_ART_API: &str = "https://coverartarchive.org/release/";
-const HTTP_USER_AGENT: &str = "opusmate/0.2.0 (https://github.com/MarioMunPeq/opusmate)";
+const HTTP_USER_AGENT: &str = "opusmate/0.3.0 (https://github.com/MarioMunPeq/opusmate)";
 const MAX_COVER_BYTES: u64 = 20 * 1024 * 1024;
 const MUSICBRAINZ_INTERVAL: Duration = Duration::from_secs(1);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CoverImage {
     pub data: Vec<u8>,
     pub mime_type: String,
@@ -96,6 +96,39 @@ pub fn extract_cover(
         image: Some(destination.to_path_buf()),
         changed: true,
         dry_run,
+    }))
+}
+
+/// Miniatura PNG de la carátula embebida, para la vista previa de la interfaz.
+pub fn cover_preview(audio: &Path, max_pixels: u32) -> Result<Option<CoverImage>> {
+    let tagged_file = read_tagged_file(audio)?;
+    let picture = tagged_file
+        .primary_tag()
+        .or_else(|| tagged_file.first_tag())
+        .and_then(|tag| {
+            tag.pictures()
+                .iter()
+                .find(|picture| picture.pic_type() == PictureType::CoverFront)
+                .or_else(|| tag.pictures().first())
+        });
+    let Some(picture) = picture else {
+        return Ok(None);
+    };
+    let image = match image::load_from_memory(picture.data()) {
+        Ok(image) => image,
+        Err(_) => return Ok(None),
+    };
+    let max_pixels = max_pixels.clamp(48, 512);
+    let thumbnail = image.thumbnail(max_pixels, max_pixels);
+    let mut output = Cursor::new(Vec::new());
+    thumbnail
+        .write_to(&mut output, ImageFormat::Png)
+        .map_err(|error| {
+            CoreError::InvalidInput(format!("No se pudo crear la miniatura: {error}"))
+        })?;
+    Ok(Some(CoverImage {
+        data: output.into_inner(),
+        mime_type: "image/png".to_owned(),
     }))
 }
 

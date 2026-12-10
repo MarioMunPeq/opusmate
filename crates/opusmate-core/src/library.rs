@@ -47,6 +47,14 @@ pub struct LibraryStats {
 }
 
 pub fn scan_library(root: &Path, database: &Path) -> Result<LibraryScanSummary> {
+    scan_library_with_progress(root, database, &crate::progress::NoProgress)
+}
+
+pub fn scan_library_with_progress(
+    root: &Path,
+    database: &Path,
+    progress: &dyn crate::progress::ProgressSink,
+) -> Result<LibraryScanSummary> {
     if !root.is_dir() {
         return Err(CoreError::InvalidInput(format!(
             "La carpeta de música no existe o no es una carpeta: {}",
@@ -61,6 +69,7 @@ pub fn scan_library(root: &Path, database: &Path) -> Result<LibraryScanSummary> 
         std::fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
     }
     let mut connection = open_library(database)?;
+    let total_hint = count_audio_files(root)?;
 
     let transaction = connection.transaction()?;
     let mut summary = LibraryScanSummary {
@@ -72,11 +81,17 @@ pub fn scan_library(root: &Path, database: &Path) -> Result<LibraryScanSummary> 
         warnings: 0,
     };
 
+    let mut processed = 0;
     for entry in WalkDir::new(root).follow_links(false) {
         let entry = entry?;
         if !entry.file_type().is_file() || AudioFormat::from_path(entry.path()).is_none() {
             continue;
         }
+        if progress.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        progress.update(processed, total_hint, entry.path());
+        processed += 1;
         summary.total += 1;
         let path = entry.path();
         let metadata = entry.metadata()?;
@@ -155,7 +170,19 @@ pub fn scan_library(root: &Path, database: &Path) -> Result<LibraryScanSummary> 
         }
     }
     transaction.commit()?;
+    progress.update(processed, total_hint.max(processed), root);
     Ok(summary)
+}
+
+fn count_audio_files(root: &Path) -> Result<usize> {
+    let mut total = 0;
+    for entry in WalkDir::new(root).follow_links(false) {
+        let entry = entry?;
+        if entry.file_type().is_file() && AudioFormat::from_path(entry.path()).is_some() {
+            total += 1;
+        }
+    }
+    Ok(total)
 }
 
 pub fn discover_audio_files(root: &Path) -> Result<Vec<PathBuf>> {
@@ -498,10 +525,7 @@ fn index_file(path: &Path, size: i64) -> IndexedFile {
 }
 
 fn canonical_or_absolute(path: &Path) -> String {
-    path.canonicalize()
-        .unwrap_or_else(|_| path.to_path_buf())
-        .to_string_lossy()
-        .into_owned()
+    crate::paths::to_display(&crate::paths::canonical_or_original(path))
 }
 
 #[cfg(test)]
@@ -589,8 +613,8 @@ mod tests {
                 .unwrap();
         assert_eq!(converted.len(), 1);
         assert_eq!(
-            std::fs::canonicalize(&converted[0].path).unwrap(),
-            std::fs::canonicalize(music.join("track.mp3")).unwrap()
+            crate::paths::canonicalize(&converted[0].path).unwrap(),
+            crate::paths::canonicalize(&music.join("track.mp3")).unwrap()
         );
     }
 

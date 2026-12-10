@@ -69,9 +69,7 @@ pub fn create_backup(paths: &[PathBuf], destination: Option<&Path>, label: &str)
         if !source.is_file() {
             continue;
         }
-        let original = source
-            .canonicalize()
-            .unwrap_or_else(|_| source.to_path_buf());
+        let original = crate::paths::canonical_or_original(source);
         let name = unique_name(source.file_name().unwrap_or_default(), &mut used_names);
         let backup_path = directory.join(name);
         if let Err(error) = std::fs::copy(&original, &backup_path) {

@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   windows:
-    name: Windows NSIS installer
+    name: Windows portable + instalador
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,17 +20,29 @@ jobs:
           cache: npm
           cache-dependency-path: apps/opusmate-app/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
-      - name: Instalar frontend y CLI de Tauri
+      - name: Instalar dependencias del frontend
         working-directory: apps/opusmate-app
         run: npm ci
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compilar paquete portátil (principal)
+        working-directory: apps/opusmate-app
+        run: npm run build:portable
+      - name: Compilar instalador NSIS (alternativa)
+        working-directory: apps/opusmate-app
+        run: npx tauri build --bundles nsis
+      - name: Publicar borrador de release
+        uses: softprops/action-gh-release@v2
         with:
-          projectPath: apps/opusmate-app
-          tagName: ${{ github.ref_name }}
-          releaseName: OpusMate ${{ github.ref_name }}
-          releaseBody: Instalador de OpusMate para Windows.
-          releaseDraft: true
-          prerelease: false
-          args: --bundles nsis
+          draft: true
+          name: OpusMate ${{ github.ref_name }}
+          body: |
+            **OpusMate ${{ github.ref_name }}**
+
+            - `OpusMate-portable.zip` (recomendado): descomprime en cualquier
+              carpeta y ejecuta `opusmate-app.exe`. Incluye FFmpeg y guarda tus
+              datos en `./data`. Si SmartScreen avisa, pulsa «Más información»
+              y después «Ejecutar de todas formas».
+            - `OpusMate_*_x64-setup.exe` (alternativa): instalador NSIS con
+              accesos directos y desinstalador.
+          files: |
+            apps/opusmate-app/src-tauri/target/OpusMate-portable.zip
+            target/release/bundle/nsis/*.exe

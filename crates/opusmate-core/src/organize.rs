@@ -129,8 +129,8 @@ fn path_key(path: &Path) -> String {
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
-    let left = left.canonicalize().unwrap_or_else(|_| left.to_path_buf());
-    let right = right.canonicalize().unwrap_or_else(|_| right.to_path_buf());
+    let left = crate::paths::canonical_or_original(left);
+    let right = crate::paths::canonical_or_original(right);
     left == right
 }
 

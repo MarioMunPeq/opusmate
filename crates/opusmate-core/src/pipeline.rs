@@ -48,10 +48,7 @@ pub fn convert_many(
             options.input_root.display()
         )));
     }
-    let input_root = options
-        .input_root
-        .canonicalize()
-        .unwrap_or_else(|_| options.input_root.clone());
+    let input_root = crate::paths::canonical_or_original(&options.input_root);
     let already_converted = options
         .database
         .as_deref()
@@ -98,9 +95,7 @@ fn convert_one(
     options: &BatchConversionOptions,
     already_converted: &HashSet<PathBuf>,
 ) -> BatchConversionEntry {
-    let source_absolute = source
-        .canonicalize()
-        .unwrap_or_else(|_| source.to_path_buf());
+    let source_absolute = crate::paths::canonical_or_original(source);
     let destination = match source_absolute.strip_prefix(input_root) {
         Ok(relative) => {
             let mut destination = options.output_root.join(relative);
