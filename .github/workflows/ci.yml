@@ -8,31 +8,24 @@ permissions:
   contents: read
 
 jobs:
-  rust:
-    name: Rust checks
+  core:
+    name: Núcleo y CLI (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - name: Instalar dependencias de escritorio Tauri
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
       - name: Formato
         run: cargo fmt --all -- --check
-      - name: Tests
-        run: cargo test --workspace --locked
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests del núcleo y la CLI
+        run: cargo test --locked -p opusmate-core -p opusmate-cli
+      - name: Clippy del núcleo y la CLI
+        run: cargo clippy --locked -p opusmate-core -p opusmate-cli --all-targets -- -D warnings
 
-  frontend:
-    name: Frontend checks
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/opusmate-app
+  app:
+    name: App Tauri (Windows)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,6 +33,22 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/opusmate-app/package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run build
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Instalar dependencias del frontend
+        working-directory: apps/opusmate-app
+        run: npm ci
+      - name: Preparar FFmpeg LGPL
+        working-directory: apps/opusmate-app
+        run: npm run prepare:ffmpeg
+      - name: Clippy del workspace
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests del workspace
+        run: cargo test --workspace --locked
+      - name: Lint del frontend
+        working-directory: apps/opusmate-app
+        run: npm run lint
+      - name: Build del frontend
+        working-directory: apps/opusmate-app
+        run: npm run build

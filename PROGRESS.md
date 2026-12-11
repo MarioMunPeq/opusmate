@@ -64,6 +64,8 @@ de reglas.
 
 | Etapa | Estado | Resultado |
 |---|---|---|
+| CI multiplataforma | Hecha | Ubuntu valida solo `opusmate-core` y `opusmate-cli`; un job de `windows-latest` prepara FFmpeg y ejecuta clippy, tests, lint y build del workspace completo. `build.rs` crea recursos provisionales para que cargo compile sin depender del orden. |
+| Conversión segura | Hecha | Resumen con convertidos/omitidos/fallidos y motivo por archivo; los Opus que no mejoran su bitrate se omiten para no recodificar; si no hay convertidos el aviso es informativo; la vista previa avisa de los Opus ya presentes y el origen muestra la selección compartida. |
 | 0A. Rutas Windows | Hecha | `paths.rs` centraliza `dunce::canonicalize`, limpieza de `\\?\`/`\\?\UNC\` y `to_display`; usado en selección, biblioteca, pipeline, backup, conversión, organización, playlists y Tauri. Tests de espacios, tildes y rutas verbatim. Tablas con nombre corto, tooltip, columna «Ubicación» y diff de renombrado. |
 | 0B. Progreso global | Hecha | `ProgressSink` en core y `task-progress` en Tauri con tarea, actual, completados/total, %, velocidad, ETA y cancelación. Barra global a los 300 ms, visible en todas las secciones, resumen final con deshacer. Botones con spinner/desactivados y tablas virtualizadas. |
 | 1. Sin consola | Hecha | `windows_subsystem` en release y `CREATE_NO_WINDOW` para FFmpeg, ffprobe, fpcalc y explorador mediante `process.rs`. |
@@ -112,10 +114,12 @@ domina el tiempo de conversión.
 
 ## Última validación
 
-- `cargo test --workspace`: 80 core + 5 CLI + 4 app, todo correcto.
+- `cargo test --workspace`: 81 core + 5 CLI + 4 app, todo correcto.
 - `cargo clippy --workspace --all-targets -- -D warnings`: correcto.
 - `cargo fmt --all -- --check`: correcto.
 - `npm run lint` y `npm run build`: correctos.
+- `cargo check -p opusmate-app` funciona sin los recursos de FFmpeg: `build.rs`
+  crea marcadores y `prepare:ffmpeg` los reemplaza antes de empaquetar.
 - `npm run prepare:ffmpeg`: binario y aviso LGPL preparados; FFmpeg n8.1.4.
 - `npm run build:portable`: genera `OpusMate-portable.zip` con ejecutable,
   FFmpeg, licencia, `LEEME.txt` y `portable.flag`.

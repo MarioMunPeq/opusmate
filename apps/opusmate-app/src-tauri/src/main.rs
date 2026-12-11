@@ -77,16 +77,24 @@ impl TaskProgress {
     }
 
     fn start(&self, total: usize) {
-        self.emit(0, total, "", "running", None, false);
+        self.emit(0, total, "", "running", None, false, None);
     }
 
-    fn finish(&self, summary: String, undo: bool) {
+    fn finish(&self, summary: String, undo: bool, notice: &str) {
         let (done, total, current) = self
             .last
             .lock()
             .map(|last| last.clone())
             .unwrap_or_default();
-        self.emit(done, total, &current, "finished", Some(summary), undo);
+        self.emit(
+            done,
+            total,
+            &current,
+            "finished",
+            Some(summary),
+            undo,
+            Some(notice),
+        );
     }
 
     fn fail(&self, message: &str) {
@@ -102,6 +110,7 @@ impl TaskProgress {
             "error",
             Some(message.to_owned()),
             false,
+            None,
         );
     }
 
@@ -118,9 +127,11 @@ impl TaskProgress {
             "cancelled",
             Some("Operación cancelada.".to_owned()),
             false,
+            None,
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit(
         &self,
         done: usize,
@@ -129,6 +140,7 @@ impl TaskProgress {
         stage: &str,
         summary: Option<String>,
         undo_available: bool,
+        notice: Option<&str>,
     ) {
         let elapsed_ms = self.started.elapsed().as_millis() as u64;
         let elapsed_seconds = (elapsed_ms as f64 / 1000.0).max(0.001);
@@ -157,7 +169,8 @@ impl TaskProgress {
                 "etaSeconds": eta,
                 "stage": stage,
                 "summary": summary,
-                "undoAvailable": undo_available
+                "undoAvailable": undo_available,
+                "notice": notice
             }),
         );
     }
@@ -180,7 +193,7 @@ impl ProgressSink for TaskProgress {
             true
         };
         if should_emit {
-            self.emit(done, total, &current, "running", None, false);
+            self.emit(done, total, &current, "running", None, false, None);
         }
     }
 
@@ -233,6 +246,7 @@ async fn scan_music_library(
                     summary.total, summary.added, summary.updated
                 ),
                 false,
+                "success",
             );
             Ok(summary)
         }
@@ -312,7 +326,7 @@ async fn analyze_tool(
     unregister_job(&state, &job_id);
     match task {
         Ok(Ok(result)) => {
-            progress.finish(result.summary.clone(), false);
+            progress.finish(result.summary.clone(), false, "success");
             Ok(result)
         }
         Ok(Err(error)) => {
@@ -366,11 +380,9 @@ async fn apply_tool(
                 .lock()
                 .map_err(|_| "No se pudo guardar la acción de deshacer.".to_owned())? = Some(undo);
             progress.finish(
-                format!(
-                    "{selected_count} cambio(s) aplicados en {:.1} s.",
-                    progress.started.elapsed().as_secs_f64()
-                ),
+                format!("{selected_count} cambio(s) aplicados."),
                 true,
+                "success",
             );
             Ok(result)
         }
@@ -836,9 +848,24 @@ async fn convert_queue(
             );
         }
         let completed = items.len();
+        let converted = items
+            .iter()
+            .filter(|item| item["status"] == "converted")
+            .count();
+        let skipped = items
+            .iter()
+            .filter(|item| item["status"] == "skipped")
+            .count();
+        let failed = items
+            .iter()
+            .filter(|item| item["status"] == "error")
+            .count();
         Ok::<_, String>(serde_json::json!({
             "items": items,
             "completed": completed,
+            "converted": converted,
+            "skipped": skipped,
+            "failed": failed,
             "total": total,
             "cancelled": cancelled,
             "sourceBytes": source_bytes,
@@ -875,10 +902,15 @@ async fn convert_queue(
             .map_err(|_| "No se pudo guardar la acción de deshacer.".to_owned())? =
             Some(tools::ToolUndo::from_created(created));
     }
-    let completed = result
-        .get("completed")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or_default();
+    let count = |key: &str| {
+        result
+            .get(key)
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or_default()
+    };
+    let converted = count("converted");
+    let skipped = count("skipped");
+    let failed = count("failed");
     let cancelled = result
         .get("cancelled")
         .and_then(serde_json::Value::as_bool)
@@ -886,9 +918,13 @@ async fn convert_queue(
     if cancelled {
         progress.cancel();
     } else {
+        let notice = if converted > 0 { "success" } else { "info" };
         progress.finish(
-            format!("{completed} archivo(s) convertidos; {total_sources} en total.",),
+            format!(
+                "{converted} convertidos, {skipped} omitidos y {failed} con error de {total_sources} archivo(s)."
+            ),
             undo_available,
+            notice,
         );
     }
     Ok(result)

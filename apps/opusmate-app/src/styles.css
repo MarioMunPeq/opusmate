@@ -290,3 +290,47 @@ html[data-theme="light"] .preview-row-selected { background: #f1f7e8; }
   .comparison-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-grid { grid-template-columns: 1fr; }
 }
+
+/* Casillas y radios: tamaño explícito para que no hereden el ancho de los campos de texto. */
+input[type="checkbox"], input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}
+.convert-fields .field-check {
+  display: inline-flex;
+  width: 100%;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  text-align: left;
+  line-height: 1.4;
+}
+.convert-hint { margin: 0 0 14px; padding: 9px 11px; border: 1px solid #35415a; border-radius: 8px; color: #b8c7e2; background: #1b212c; font-size: 10px; line-height: 1.5; }
+.conversion-report { margin-top: 14px; padding: 12px 14px; border: 1px solid #3a4330; border-radius: 9px; background: #1a1f15; font-size: 10px; }
+.conversion-report.has-errors { border-color: #643f3b; background: #251c1a; }
+.conversion-report.is-info { border-color: #3c4656; background: #1b202a; }
+.conversion-report-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; color: #cbd3c0; }
+.conversion-report-head strong { color: var(--accent); }
+.conversion-report.has-errors .conversion-report-head strong { color: #e7a39a; }
+.conversion-report.is-info .conversion-report-head strong { color: #b9c8e2; }
+.conversion-failed { color: #e7a39a; }
+.conversion-issues { display: grid; gap: 6px; max-height: 240px; overflow: auto; margin: 10px 0 0; padding: 0; list-style: none; }
+.conversion-issues li { display: grid; grid-template-columns: minmax(140px, 34%) 1fr; gap: 10px; padding-top: 6px; border-top: 1px solid #2b3126; color: #a9b0a0; }
+.conversion-issue-name { overflow: hidden; color: #dde5d2; text-overflow: ellipsis; white-space: nowrap; }
+.conversion-issue-name.failed { color: #efb0a8; }
+.conversion-issue-reason { line-height: 1.45; }
+.conversion-issue-more { color: var(--muted); }
+html[data-theme="light"] .convert-hint { color: #3c4c68; border-color: #cfd8e8; background: #f1f4fa; }
+html[data-theme="light"] .conversion-report { border-color: #dce0e7; background: #f8f9fb; }
+html[data-theme="light"] .conversion-report-head { color: #4c5348; }
+html[data-theme="light"] .conversion-issues li { border-color: #e3e7ed; color: #5d6470; }
+html[data-theme="light"] .conversion-issue-name { color: #2e323a; }

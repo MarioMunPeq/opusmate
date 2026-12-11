@@ -13,9 +13,12 @@ interface PathFieldProps {
   value: string;
   placeholder: string;
   validation?: string;
+  title?: string;
+  readOnly?: boolean;
+  picker?: "both" | "folder";
   onChange: (value: string) => void;
   onBlur: () => void;
-  onChooseFiles: () => void;
+  onChooseFiles?: () => void;
   onChooseFolder: () => void;
 }
 
@@ -34,6 +37,9 @@ export function PathField({
   value,
   placeholder,
   validation,
+  title,
+  readOnly,
+  picker = "both",
   onChange,
   onBlur,
   onChooseFiles,
@@ -50,14 +56,18 @@ export function PathField({
           placeholder={placeholder}
           aria-label={label}
           aria-invalid={Boolean(validation?.startsWith("No existe"))}
+          title={title}
+          readOnly={readOnly}
         />
-        <button type="button" className="icon-button" onClick={onChooseFiles} title="Elegir archivos">
-          <FilePlus2 size={16} />
-          <span>Archivos</span>
-        </button>
+        {picker === "both" && onChooseFiles && (
+          <button type="button" className="icon-button" onClick={onChooseFiles} title="Elegir archivos">
+            <FilePlus2 size={16} />
+            <span>Archivos</span>
+          </button>
+        )}
         <button type="button" className="icon-button" onClick={onChooseFolder} title="Elegir carpeta">
           <FolderOpen size={16} />
-          <span>Carpeta</span>
+          <span>{picker === "folder" ? "Elegir carpeta" : "Carpeta"}</span>
         </button>
       </div>
       {validation && (

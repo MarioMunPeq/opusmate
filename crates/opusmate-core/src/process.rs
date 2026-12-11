@@ -13,7 +13,10 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Crea un `std::process::Command` sin ventana de consola en Windows.
 pub fn new_command(program: impl AsRef<OsStr>) -> Command {
+    #[cfg(windows)]
     let mut command = Command::new(program);
+    #[cfg(not(windows))]
+    let command = Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -25,7 +28,10 @@ pub fn new_command(program: impl AsRef<OsStr>) -> Command {
 /// Crea un `tokio::process::Command` sin ventana de consola en Windows.
 #[cfg(feature = "tokio-process")]
 pub fn new_tokio_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
+    #[cfg(windows)]
     let mut command = tokio::process::Command::new(program);
+    #[cfg(not(windows))]
+    let command = tokio::process::Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

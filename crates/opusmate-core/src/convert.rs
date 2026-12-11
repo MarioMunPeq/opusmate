@@ -122,8 +122,20 @@ pub fn convert_file_with_cancel(
 
     let source_is_lossless = options.source_is_lossless
         || AudioFormat::from_path(&options.source).is_some_and(AudioFormat::is_lossless);
-    let (source_kbps, source_warning) =
-        source_bitrate(options, source_is_lossless || options.format.is_lossless())?;
+    let known_source_kbps = if options.format == OutputFormat::Opus
+        && AudioFormat::from_path(&options.source) == Some(AudioFormat::Opus)
+    {
+        options
+            .source_kbps
+            .or_else(|| opus_bitrate_kbps(&options.source))
+    } else {
+        options.source_kbps
+    };
+    let (source_kbps, source_warning) = source_bitrate(
+        options,
+        known_source_kbps,
+        source_is_lossless || options.format.is_lossless(),
+    )?;
     let plan = plan_bitrate(
         options.quality,
         source_kbps,
@@ -136,6 +148,22 @@ pub fn convert_file_with_cancel(
             plan,
             combine_warnings(source_warning, None),
         ));
+    }
+    // Evita recodificar un Opus cuando la salida no mejora su bitrate.
+    if let Some(source_kbps) = source_kbps
+        && options.format == OutputFormat::Opus
+        && AudioFormat::from_path(&options.source) == Some(AudioFormat::Opus)
+        && plan.bitrate_kbps >= source_kbps
+    {
+        return Ok(ConversionResult {
+            source: options.source.clone(),
+            destination: options.destination.clone(),
+            status: ConversionStatus::Skipped,
+            bitrate_kbps: Some(source_kbps),
+            warning_es: Some(format!(
+                "Ya está en Opus a {source_kbps} kbps; se omite para no recodificar y perder calidad."
+            )),
+        });
     }
     if let Some(parent) = options.destination.parent() {
         std::fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
@@ -304,14 +332,26 @@ fn planned_result(
     }
 }
 
+/// Lee el bitrate de un Opus sin depender de ffprobe, que no viaja en el
+/// paquete portátil.
+fn opus_bitrate_kbps(path: &Path) -> Option<u16> {
+    use lofty::file::AudioFile;
+    let file = lofty::read_from_path(path).ok()?;
+    file.properties()
+        .audio_bitrate()
+        .map(|bitrate| bitrate.min(u32::from(u16::MAX)) as u16)
+        .filter(|bitrate| *bitrate > 0)
+}
+
 fn source_bitrate(
     options: &ConversionOptions,
+    known_source_kbps: Option<u16>,
     skip_probe: bool,
 ) -> Result<(Option<u16>, Option<String>)> {
     if skip_probe {
         return Ok((None, None));
     }
-    if let Some(bitrate) = options.source_kbps {
+    if let Some(bitrate) = known_source_kbps {
         return Ok((Some(bitrate), None));
     }
 
@@ -458,6 +498,33 @@ mod tests {
         .unwrap();
         assert_eq!(result.bitrate_kbps, Some(192));
         assert_eq!(result.warning_es, None);
+    }
+
+    #[test]
+    fn skips_opus_source_when_target_bitrate_does_not_improve_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("input.opus");
+        let destination = temp.path().join("out").join("input.opus");
+        std::fs::write(&source, b"fixture").unwrap();
+        let result = convert_file(&ConversionOptions {
+            source,
+            destination: destination.clone(),
+            format: OutputFormat::Opus,
+            quality: BitrateChoice::Preset(128),
+            source_kbps: Some(96),
+            source_is_lossless: false,
+            copy_covers: false,
+            clean_tags: false,
+            normalize: false,
+            target_lufs: -18.0,
+            ffmpeg: temp.path().join("ffmpeg-not-installed.exe"),
+            dry_run: false,
+        })
+        .unwrap();
+        assert_eq!(result.status, ConversionStatus::Skipped);
+        assert_eq!(result.bitrate_kbps, Some(96));
+        assert!(result.warning_es.unwrap().contains("Ya está en Opus"));
+        assert!(!destination.exists());
     }
 
     #[test]

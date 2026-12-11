@@ -1,5 +1,5 @@
 import { createWriteStream } from "node:fs";
-import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -23,6 +23,14 @@ async function exists(file) {
   }
 }
 
+/// `build.rs` crea marcadores para que cargo compile sin red; solo un binario
+/// con tamaño real cuenta como FFmpeg preparado.
+async function isPrepared() {
+  if (!(await exists(executableDestination)) || !(await exists(licenseDestination))) return false;
+  const details = await stat(executableDestination);
+  return details.size > 1_000_000;
+}
+
 async function findFile(directory, name) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const entryPath = path.join(directory, entry.name);
@@ -36,7 +44,7 @@ async function findFile(directory, name) {
 }
 
 try {
-  if (await exists(executableDestination) && await exists(licenseDestination)) {
+  if (await isPrepared()) {
     console.log("FFmpeg LGPL ya está preparado.");
   } else {
     const response = await fetch(archiveUrl, { redirect: "follow" });

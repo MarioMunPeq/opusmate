@@ -2,6 +2,13 @@
 
 ## 0.3.0
 
+- CI separada por plataforma: Linux valida el núcleo y la CLI; Windows prepara
+  FFmpeg y valida la app Tauri completa. Los recursos provisionales de `build.rs`
+  permiten `cargo check` sin ejecutar antes `prepare:ffmpeg`.
+- Convertir no recodifica archivos Opus cuyo bitrate no mejora, informa de
+  convertidos/omitidos/fallidos con motivo por archivo y usa un aviso
+  informativo cuando no se convirtió nada. La vista previa avisa de los Opus ya
+  presentes y el origen muestra la selección compartida.
 - Rutas de Windows normalizadas: se elimina el prefijo verbatim `\\?\` en el
   núcleo, los comandos externos y la interfaz, con pruebas de espacios, tildes y
   rutas verbatim.

@@ -23,6 +23,9 @@ jobs:
       - name: Instalar dependencias del frontend
         working-directory: apps/opusmate-app
         run: npm ci
+      - name: Preparar FFmpeg LGPL
+        working-directory: apps/opusmate-app
+        run: npm run prepare:ffmpeg
       - name: Compilar paquete portátil (principal)
         working-directory: apps/opusmate-app
         run: npm run build:portable

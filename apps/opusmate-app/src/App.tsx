@@ -88,11 +88,29 @@ interface TaskEvent {
   stage: "running" | "finished" | "cancelled" | "error";
   summary: string | null;
   undoAvailable: boolean;
+  notice?: "success" | "info" | null;
+}
+
+interface ConversionIssue {
+  source: string;
+  reason: string;
+  failed: boolean;
+}
+
+interface ConversionReport {
+  converted: number;
+  skipped: number;
+  failed: number;
+  issues: ConversionIssue[];
+  hiddenIssues: number;
 }
 
 interface QueueResult {
-  items: { source: string; destination: string; status: string; error?: string | null }[];
+  items: { source: string; destination: string; status: string; warning?: string | null; error?: string | null }[];
   completed: number;
+  converted?: number;
+  skipped?: number;
+  failed?: number;
   total: number;
   cancelled: boolean;
   sourceBytes: number;
@@ -217,6 +235,7 @@ function App() {
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [database, setDatabase] = useState("");
   const [resultPath, setResultPath] = useState("");
+  const [conversionReport, setConversionReport] = useState<ConversionReport | null>(null);
   const [selection, setSelection] = useState<SelectionSummary>(defaultSelection);
   const [recentFolders, setRecentFolders] = useState<string[]>(storedFolders);
   const [selectionBusy, setSelectionBusy] = useState(false);
@@ -305,7 +324,7 @@ function App() {
         setTaskVisible(false);
         if (payload.undoAvailable) setUndoAvailable(true);
         const seconds = (payload.elapsedMs / 1000).toFixed(1).replace(".", ",");
-        announce("success", `${payload.summary ?? `${payload.done} de ${payload.total} completados`} · ${seconds} s`, Boolean(payload.undoAvailable));
+        announce(payload.notice === "info" ? "info" : "success", `${payload.summary ?? `${payload.done} de ${payload.total} completados`} · ${seconds} s`, Boolean(payload.undoAvailable));
       } else if (payload.stage === "cancelled") {
         setTaskVisible(false);
         announce("info", payload.summary ?? "Operación cancelada.");
@@ -522,27 +541,6 @@ function App() {
     }
   }, [addSources, announce]);
 
-  async function chooseOutputFile() {
-    if (!isTauri()) {
-      announce("info", "Los selectores de salida están disponibles en la aplicación de escritorio.");
-      return;
-    }
-    try {
-      const result = await open({
-        multiple: false,
-        directory: false,
-        filters: [{ name: "Audio", extensions: audioExtensions }],
-      });
-      if (typeof result === "string") {
-        const directory = parentPath(result);
-        setOutputFolder(directory);
-        localStorage.setItem(outputStorageKey, directory);
-      }
-    } catch (error) {
-      announce("error", `No se pudo elegir la ruta de salida: ${getErrorMessage(error)}`);
-    }
-  }
-
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
@@ -658,6 +656,7 @@ function App() {
     const jobId = crypto.randomUUID();
     setActiveJob(jobId);
     setResultPath("");
+    setConversionReport(null);
     announce("info", `Conversión iniciada para ${sources.length.toLocaleString("es-ES")} archivo(s)…`);
     try {
       const result = await invoke<QueueResult>("convert_queue", {
@@ -678,6 +677,25 @@ function App() {
       const firstOutput = result.items.find((item) => item.status === "converted")?.destination;
       if (firstOutput) setResultPath(firstOutput);
       if (result.items.some((item) => item.status === "converted")) setUndoAvailable(true);
+      const issues = result.items
+        .filter((item) => item.status !== "converted")
+        .map((item) => ({
+          source: item.source,
+          failed: item.status === "error",
+          reason: item.error
+            ?? item.warning
+            ?? (item.status === "skipped" ? "Omitido sin detalle." : "Sin detalle."),
+        }));
+      const converted = result.converted ?? result.items.filter((item) => item.status === "converted").length;
+      const skipped = result.skipped ?? result.items.filter((item) => item.status === "skipped").length;
+      const failed = result.failed ?? result.items.filter((item) => item.status === "error").length;
+      setConversionReport({
+        converted,
+        skipped,
+        failed,
+        issues: issues.slice(0, 40),
+        hiddenIssues: Math.max(0, issues.length - 40),
+      });
     } catch (error) {
       announce("error", `No se pudo completar la conversión: ${getErrorMessage(error)}`);
     } finally {
@@ -712,6 +730,21 @@ function App() {
     { label: "Iniciar conversión", action: () => void convert() },
     { label: "Vaciar selección compartida", action: clearSelection },
   ].filter((entry) => entry.label.toLocaleLowerCase().includes(commandQuery.trim().toLocaleLowerCase()));
+
+  const convertSources = selection.paths.length > 0
+    ? selection.paths
+    : convertSource.trim() ? [convertSource.trim()] : [];
+  const opusSourceCount = convertFormat === "opus"
+    ? convertSources.filter((path) => path.toLocaleLowerCase().endsWith(".opus")).length
+    : 0;
+  const sourceFieldValue = selection.paths.length === 0
+    ? convertSource
+    : selection.paths.length === 1
+      ? "1 archivo seleccionado"
+      : `${selection.paths.length.toLocaleString("es-ES")} archivos seleccionados`;
+  const sourceFieldTitle = selection.paths.length > 0
+    ? `${selection.paths[0]}${selection.paths.length > 1 ? `\n… y ${(selection.paths.length - 1).toLocaleString("es-ES")} más` : ""}`
+    : undefined;
 
   return (
     <main className="app-shell">
@@ -883,9 +916,11 @@ function App() {
                 <div className="convert-fields">
                   <PathField
                     label="Archivo de origen"
-                    value={convertSource}
+                    value={sourceFieldValue}
+                    title={sourceFieldTitle}
+                    readOnly={selection.paths.length > 0}
                     placeholder="Elige o escribe la ruta del audio…"
-                    validation={pathValidation.convertSource}
+                    validation={selection.paths.length > 0 ? undefined : pathValidation.convertSource}
                     onChange={setConvertSource}
                     onBlur={() => void validateField("convertSource", convertSource)}
                     onChooseFiles={() => void chooseFiles(true)}
@@ -896,12 +931,12 @@ function App() {
                     value={outputFolder}
                     placeholder="Se usará <origen>\\opus"
                     validation={pathValidation.output}
+                    picker="folder"
                     onChange={(value) => {
                       setOutputFolder(value);
                       localStorage.setItem(outputStorageKey, value);
                     }}
                     onBlur={() => void validateField("output", outputFolder)}
-                    onChooseFiles={() => void chooseOutputFile()}
                     onChooseFolder={() => void chooseFolder("output")}
                   />
                   <label className="field-check">
@@ -919,10 +954,40 @@ function App() {
                   <label>Calidad<select value={bitrate} onChange={(event) => setBitrate(event.target.value)}><option value="auto">Auto (sin superar el original)</option>{[64, 96, 128, 160, 192, 256].map((rate) => <option key={rate} value={rate}>{rate} kbps</option>)}<option value="custom">Personalizado</option></select></label>
                   {bitrate === "custom" && <label>Bitrate personalizado<input type="number" min={64} max={256} value={customBitrate} onChange={(event) => setCustomBitrate(Number(event.target.value))} /></label>}
                 </div>
+                {opusSourceCount > 0 && (
+                  <p className="convert-hint">
+                    {opusSourceCount === 1
+                      ? "1 archivo ya está en Opus; se omitirá si no reduce el bitrate para no perder calidad."
+                      : `${opusSourceCount.toLocaleString("es-ES")} archivos ya están en Opus; se omitirán si no reducen el bitrate para no perder calidad.`}
+                  </p>
+                )}
                 <div className="convert-footer">
                   <span>{selection.paths.length ? `${selection.paths.length.toLocaleString("es-ES")} archivos en cola. ` : "Un archivo en cola. "}La última carpeta de salida se recuerda automáticamente.</span>
                   {activeJob && <button className="button-secondary" onClick={() => void cancelConversion()}><Trash2 size={15} /> Cancelar</button>}
-                </div>                {resultPath && (
+                </div>
+                {conversionReport && (
+                  <div className={`conversion-report ${conversionReport.failed > 0 ? "has-errors" : conversionReport.converted > 0 ? "" : "is-info"}`} role="status">
+                    <div className="conversion-report-head">
+                      <strong>{conversionReport.converted.toLocaleString("es-ES")} convertidos</strong>
+                      <span>{conversionReport.skipped.toLocaleString("es-ES")} omitidos</span>
+                      <span className={conversionReport.failed > 0 ? "conversion-failed" : ""}>{conversionReport.failed.toLocaleString("es-ES")} fallidos</span>
+                    </div>
+                    {conversionReport.issues.length > 0 && (
+                      <ul className="conversion-issues">
+                        {conversionReport.issues.map((issue, index) => (
+                          <li key={`${issue.source}-${index}`} title={issue.source}>
+                            <span className={`conversion-issue-name ${issue.failed ? "failed" : ""}`}>{fileName(issue.source)}</span>
+                            <span className="conversion-issue-reason">{issue.reason}</span>
+                          </li>
+                        ))}
+                        {conversionReport.hiddenIssues > 0 && (
+                          <li className="conversion-issue-more">+{conversionReport.hiddenIssues.toLocaleString("es-ES")} más…</li>
+                        )}
+                      </ul>
+                    )}
+                  </div>
+                )}
+                {resultPath && (
                   <button className="result-link" onClick={() => void invoke("show_in_explorer", { path: resultPath }).catch((error: unknown) => announce("error", getErrorMessage(error)))}>
                     <FolderOpen size={16} /> Mostrar resultado en el explorador
                   </button>
