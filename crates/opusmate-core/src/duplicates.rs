@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::metatags::{first_value, read_tags};
 use crate::naming::sanitize_filename;
+use crate::progress::{NoProgress, ProgressSink};
 use crate::{CoreError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +45,16 @@ pub fn find_duplicates_with_options(
     duration_tolerance_seconds: f64,
     fpcalc: Option<&Path>,
 ) -> Result<Vec<DuplicateGroup>> {
+    find_duplicates_with_progress(paths, mode, duration_tolerance_seconds, fpcalc, &NoProgress)
+}
+
+pub fn find_duplicates_with_progress(
+    paths: &[PathBuf],
+    mode: DuplicateMode,
+    duration_tolerance_seconds: f64,
+    fpcalc: Option<&Path>,
+    progress: &dyn ProgressSink,
+) -> Result<Vec<DuplicateGroup>> {
     if mode == DuplicateMode::Duration
         && (!duration_tolerance_seconds.is_finite() || duration_tolerance_seconds < 0.0)
     {
@@ -52,11 +63,15 @@ pub fn find_duplicates_with_options(
         ));
     }
     if mode == DuplicateMode::Duration {
-        return group_by_duration(paths, duration_tolerance_seconds);
+        return group_by_duration(paths, duration_tolerance_seconds, progress);
     }
 
     let mut groups: HashMap<String, Vec<PathBuf>> = HashMap::new();
-    for path in paths {
+    for (index, path) in paths.iter().enumerate() {
+        if progress.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        progress.update(index, paths.len(), path);
         if !path.is_file() {
             return Err(CoreError::InvalidInput(format!(
                 "El archivo no existe: {}",
@@ -64,7 +79,7 @@ pub fn find_duplicates_with_options(
             )));
         }
         let key = match mode {
-            DuplicateMode::Hash => hash_file(path)?,
+            DuplicateMode::Hash => hash_file_with_progress(path, progress)?,
             DuplicateMode::Name => path
                 .file_stem()
                 .unwrap_or_default()
@@ -86,6 +101,7 @@ pub fn find_duplicates_with_options(
         };
         groups.entry(key).or_default().push(path.clone());
     }
+    progress.update(paths.len(), paths.len(), Path::new(""));
 
     let mut result: Vec<_> = groups
         .into_iter()
@@ -100,9 +116,17 @@ pub fn find_duplicates_with_options(
     Ok(result)
 }
 
-fn group_by_duration(paths: &[PathBuf], tolerance_seconds: f64) -> Result<Vec<DuplicateGroup>> {
+fn group_by_duration(
+    paths: &[PathBuf],
+    tolerance_seconds: f64,
+    progress: &dyn ProgressSink,
+) -> Result<Vec<DuplicateGroup>> {
     let mut durations = Vec::new();
-    for path in paths {
+    for (index, path) in paths.iter().enumerate() {
+        if progress.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        progress.update(index, paths.len(), path);
         if !path.is_file() {
             return Err(CoreError::InvalidInput(format!(
                 "El archivo no existe: {}",
@@ -113,6 +137,7 @@ fn group_by_duration(paths: &[PathBuf], tolerance_seconds: f64) -> Result<Vec<Du
             durations.push((duration, path.clone()));
         }
     }
+    progress.update(paths.len(), paths.len(), Path::new(""));
     durations.sort_by(|left, right| left.0.total_cmp(&right.0));
 
     let mut groups: Vec<(f64, Vec<PathBuf>)> = Vec::new();
@@ -253,6 +278,14 @@ pub fn move_duplicate(
 }
 
 pub fn hash_file(path: &Path) -> Result<String> {
+    hash_file_with_cancel(path, || false)
+}
+
+pub fn hash_file_with_progress(path: &Path, progress: &dyn ProgressSink) -> Result<String> {
+    hash_file_with_cancel(path, || progress.is_cancelled())
+}
+
+fn hash_file_with_cancel(path: &Path, cancelled: impl Fn() -> bool) -> Result<String> {
     let file = File::open(path).map_err(|error| {
         CoreError::InvalidInput(format!("No se pudo leer {}: {error}", path.display()))
     })?;
@@ -260,6 +293,9 @@ pub fn hash_file(path: &Path) -> Result<String> {
     let mut hasher = blake3::Hasher::new();
     let mut buffer = [0_u8; 64 * 1024];
     loop {
+        if cancelled() {
+            return Err(CoreError::Cancelled);
+        }
         let read = reader.read(&mut buffer).map_err(|error| {
             CoreError::InvalidInput(format!("No se pudo leer {}: {error}", path.display()))
         })?;

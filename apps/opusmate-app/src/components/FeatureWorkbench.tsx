@@ -33,6 +33,10 @@ interface AudioVisuals {
   sample_rate: number;
 }
 
+function isCancellation(error: unknown) {
+  return String(error).toLowerCase().includes("cancelada");
+}
+
 interface FeatureWorkbenchProps {
   section: SectionName;
   paths: string[];
@@ -192,7 +196,8 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
       setAnalysis(result);
       setScrollTop(0);
     } catch (error) {
-      onNotice("error", `No se pudo analizar: ${String(error)}`);
+      if (isCancellation(error)) onNotice("info", "Operación cancelada.");
+      else onNotice("error", `No se pudo analizar: ${String(error)}`);
     } finally {
       setBusy(false);
     }
@@ -220,7 +225,8 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
       setUndoAvailable(true);
       onUndoAvailabilityChange?.(true);
     } catch (error) {
-      onNotice("error", `No se pudo aplicar: ${String(error)}`);
+      if (isCancellation(error)) onNotice("info", "Operación cancelada.");
+      else onNotice("error", `No se pudo aplicar: ${String(error)}`);
     } finally {
       setBusy(false);
     }

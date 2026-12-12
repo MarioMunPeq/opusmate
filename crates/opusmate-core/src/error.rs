@@ -16,7 +16,7 @@ pub enum CoreError {
     Walk(#[from] walkdir::Error),
     #[error("Falló la herramienta externa {tool}: {message}")]
     ExternalTool { tool: PathBuf, message: String },
-    #[error("Conversión cancelada por el usuario.")]
+    #[error("Operación cancelada por el usuario.")]
     Cancelled,
     #[error("{0}")]
     InvalidInput(String),

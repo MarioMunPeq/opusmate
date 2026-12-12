@@ -7,6 +7,7 @@ use serde::Deserialize;
 use crate::metatags::canonical_field;
 use crate::metatags::{TagUpdates, first_value, metadata_from_tags, read_tags, write_tags};
 use crate::naming::render_filename;
+use crate::progress::{NoProgress, ProgressSink};
 use crate::{CoreError, Result};
 
 pub const DEFAULT_UNWANTED_FIELDS: &[&str] = &[
@@ -213,8 +214,22 @@ pub fn normalize_tags(
     rules: &TextRules,
     dry_run: bool,
 ) -> Result<Vec<MetadataChange>> {
+    normalize_tags_with_progress(paths, fields, rules, dry_run, &NoProgress)
+}
+
+pub fn normalize_tags_with_progress(
+    paths: &[PathBuf],
+    fields: &[String],
+    rules: &TextRules,
+    dry_run: bool,
+    progress: &dyn ProgressSink,
+) -> Result<Vec<MetadataChange>> {
     let mut changes = Vec::new();
-    for path in paths {
+    for (index, path) in paths.iter().enumerate() {
+        if progress.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        progress.update(index, paths.len(), path);
         let tags = read_tags(path)?;
         let mut updates = TagUpdates::new();
         for field in fields {
@@ -237,6 +252,7 @@ pub fn normalize_tags(
             write_tags(path, &updates, dry_run)?;
         }
     }
+    progress.update(paths.len(), paths.len(), Path::new(""));
     Ok(changes)
 }
 
@@ -345,8 +361,20 @@ pub fn autofill_from_filename(
 }
 
 pub fn find_incomplete(paths: &[PathBuf], required: &[String]) -> Result<Vec<IncompleteEntry>> {
+    find_incomplete_with_progress(paths, required, &NoProgress)
+}
+
+pub fn find_incomplete_with_progress(
+    paths: &[PathBuf],
+    required: &[String],
+    progress: &dyn ProgressSink,
+) -> Result<Vec<IncompleteEntry>> {
     let mut entries = Vec::new();
-    for path in paths {
+    for (index, path) in paths.iter().enumerate() {
+        if progress.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        progress.update(index, paths.len(), path);
         let tags = read_tags(path)?;
         let missing_fields: Vec<String> = required
             .iter()
@@ -360,6 +388,7 @@ pub fn find_incomplete(paths: &[PathBuf], required: &[String]) -> Result<Vec<Inc
             });
         }
     }
+    progress.update(paths.len(), paths.len(), Path::new(""));
     Ok(entries)
 }
 
@@ -401,9 +430,22 @@ pub fn rename_from_tags(
     template: &str,
     dry_run: bool,
 ) -> Result<Vec<RenameResult>> {
+    rename_from_tags_with_progress(paths, template, dry_run, &NoProgress)
+}
+
+pub fn rename_from_tags_with_progress(
+    paths: &[PathBuf],
+    template: &str,
+    dry_run: bool,
+    progress: &dyn ProgressSink,
+) -> Result<Vec<RenameResult>> {
     let mut results = Vec::new();
     let mut used = HashSet::new();
-    for source in paths {
+    for (index, source) in paths.iter().enumerate() {
+        if progress.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        progress.update(index, paths.len(), source);
         let tags = read_tags(source)?;
         let metadata = metadata_from_tags(&tags);
         let rendered = match render_filename(template, &metadata, source) {
@@ -461,6 +503,7 @@ pub fn rename_from_tags(
             error: None,
         });
     }
+    progress.update(paths.len(), paths.len(), Path::new(""));
     Ok(results)
 }
 

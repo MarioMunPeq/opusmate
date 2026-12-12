@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use opusmate_core::bitrate::BitrateChoice;
@@ -19,9 +19,20 @@ use opusmate_core::selection::{PathValidation, SelectionSummary, inspect_paths, 
 use serde::Deserialize;
 use serde_json::Value;
 use tauri::{Emitter, Manager, State};
+use tracing::{info, warn};
 
+mod logging;
 mod storage;
 mod tools;
+
+static START: OnceLock<Instant> = OnceLock::new();
+
+fn elapsed_since_start() -> u128 {
+    START
+        .get()
+        .map(|started| started.elapsed().as_millis())
+        .unwrap_or_default()
+}
 
 #[derive(Default)]
 struct AppState {
@@ -55,6 +66,7 @@ struct TaskProgress {
     started: Instant,
     cancel: Arc<AtomicBool>,
     last: Mutex<(usize, usize, String)>,
+    step: Mutex<String>,
     emit_lock: Mutex<Option<Instant>>,
 }
 
@@ -72,6 +84,7 @@ impl TaskProgress {
             started: Instant::now(),
             cancel,
             last: Mutex::new((0, 0, String::new())),
+            step: Mutex::new("Preparando…".to_owned()),
             emit_lock: Mutex::new(None),
         })
     }
@@ -155,6 +168,11 @@ impl TaskProgress {
         } else {
             0.0
         };
+        let step = self
+            .step
+            .lock()
+            .map(|step| step.clone())
+            .unwrap_or_else(|_| "Preparando…".to_owned());
         let _ = self.app.emit(
             "task-progress",
             serde_json::json!({
@@ -164,6 +182,7 @@ impl TaskProgress {
                 "total": total,
                 "percent": percent,
                 "current": current,
+                "step": step,
                 "elapsedMs": elapsed_ms,
                 "speedPerSecond": speed,
                 "etaSeconds": eta,
@@ -197,6 +216,28 @@ impl ProgressSink for TaskProgress {
         }
     }
 
+    fn stage(&self, label: &str) {
+        let changed = if let Ok(mut step) = self.step.lock() {
+            if step.as_str() == label {
+                false
+            } else {
+                *step = label.to_owned();
+                true
+            }
+        } else {
+            false
+        };
+        if !changed {
+            return;
+        }
+        let (done, total, current) = self
+            .last
+            .lock()
+            .map(|last| last.clone())
+            .unwrap_or_default();
+        self.emit(done, total, &current, "running", None, false, None);
+    }
+
     fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
@@ -228,6 +269,8 @@ async fn scan_music_library(
     let token = register_job(&state, &job_id)?;
     let progress = TaskProgress::new(app, job_id.clone(), "Analizar biblioteca", token);
     progress.start(0);
+    info!(job_id = %job_id, folder = %folder, "library scan started");
+    let scan_started = Instant::now();
     let task_progress = Arc::clone(&progress);
     let task = tauri::async_runtime::spawn_blocking(move || {
         scan_library_with_progress(
@@ -240,6 +283,16 @@ async fn scan_music_library(
     unregister_job(&state, &job_id);
     match task {
         Ok(Ok(summary)) => {
+            info!(
+                job_id = %job_id,
+                elapsed_ms = scan_started.elapsed().as_millis(),
+                total = summary.total,
+                added = summary.added,
+                updated = summary.updated,
+                unchanged = summary.unchanged,
+                warnings = summary.warnings,
+                "library scan finished"
+            );
             progress.finish(
                 format!(
                     "{} archivos analizados ({} nuevos, {} modificados).",
@@ -251,6 +304,12 @@ async fn scan_music_library(
             Ok(summary)
         }
         Ok(Err(error)) => {
+            warn!(
+                job_id = %job_id,
+                elapsed_ms = scan_started.elapsed().as_millis(),
+                error = %error,
+                "library scan failed"
+            );
             if matches!(error, opusmate_core::CoreError::Cancelled) {
                 progress.cancel();
             } else {
@@ -259,6 +318,7 @@ async fn scan_music_library(
             Err(error.to_string())
         }
         Err(error) => {
+            warn!(job_id = %job_id, error = %error, "library scan task join failed");
             progress.fail(&error.to_string());
             Err(format!("Falló la tarea de escaneo: {error}"))
         }
@@ -267,11 +327,18 @@ async fn scan_music_library(
 
 #[tauri::command]
 async fn get_library_stats(database: String) -> Result<LibraryStats, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let started = Instant::now();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         library_stats(&PathBuf::from(database)).map_err(|error| error.to_string())
     })
     .await
-    .map_err(|error| format!("Falló la consulta de biblioteca: {error}"))?
+    .map_err(|error| format!("Falló la consulta de biblioteca: {error}"))?;
+    info!(
+        elapsed_ms = started.elapsed().as_millis(),
+        ok = result.is_ok(),
+        "library stats loaded"
+    );
+    result
 }
 
 #[tauri::command]
@@ -314,22 +381,42 @@ async fn analyze_tool(
     let token = register_job(&state, &job_id)?;
     let progress = TaskProgress::new(app, job_id.clone(), "Analizar", token);
     progress.start(paths.len());
+    let count = paths.len();
+    info!(job_id = %job_id, %operation, files = count, "analysis started");
+    let started = Instant::now();
     let task_progress = Arc::clone(&progress);
+    let task_operation = operation.clone();
     let task = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths
             .into_iter()
             .map(|path| PathBuf::from(opusmate_core::paths::clean_path_string(&path)))
             .collect::<Vec<_>>();
-        tools::analyze_with_progress(&operation, &paths, &options, task_progress.as_ref())
+        tools::analyze_with_progress(&task_operation, &paths, &options, task_progress.as_ref())
     })
     .await;
     unregister_job(&state, &job_id);
     match task {
         Ok(Ok(result)) => {
+            info!(
+                job_id = %job_id,
+                operation = %result.operation,
+                files = count,
+                rows = result.rows.len(),
+                elapsed_ms = started.elapsed().as_millis(),
+                "analysis finished"
+            );
             progress.finish(result.summary.clone(), false, "success");
             Ok(result)
         }
         Ok(Err(error)) => {
+            warn!(
+                job_id = %job_id,
+                %operation,
+                files = count,
+                elapsed_ms = started.elapsed().as_millis(),
+                error = %error,
+                "analysis failed"
+            );
             if matches!(error, opusmate_core::CoreError::Cancelled) {
                 progress.cancel();
             } else {
@@ -338,6 +425,7 @@ async fn analyze_tool(
             Err(error.to_string())
         }
         Err(error) => {
+            warn!(job_id = %job_id, %operation, error = %error, "analysis task join failed");
             progress.fail(&error.to_string());
             Err(format!("Falló el análisis: {error}"))
         }
@@ -431,13 +519,28 @@ async fn undo_last_operation(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn app_paths(app: tauri::AppHandle) -> Result<storage::AppPaths, String> {
-    storage::resolve(&app)
+    let started = Instant::now();
+    let paths = storage::resolve(&app)?;
+    info!(
+        elapsed_ms = started.elapsed().as_millis(),
+        total_ms = elapsed_since_start(),
+        portable = paths.portable,
+        "app paths resolved"
+    );
+    Ok(paths)
 }
 
 #[tauri::command]
 fn load_app_settings(app: tauri::AppHandle) -> Result<Config, String> {
+    let started = Instant::now();
     let paths = storage::resolve(&app)?;
-    load_config(Path::new(&paths.config)).map_err(|error| error.to_string())
+    let config = load_config(Path::new(&paths.config)).map_err(|error| error.to_string())?;
+    info!(
+        elapsed_ms = started.elapsed().as_millis(),
+        total_ms = elapsed_since_start(),
+        "app settings loaded"
+    );
+    Ok(config)
 }
 
 fn default_ffmpeg_path(
@@ -940,25 +1043,59 @@ fn cancel_operation(state: State<'_, AppState>, job_id: String) -> Result<(), St
         .get(&job_id)
         .ok_or_else(|| "No existe una operación activa con ese identificador.".to_owned())?;
     token.store(true, Ordering::Relaxed);
+    info!(%job_id, "cancellation requested");
     Ok(())
 }
 
+#[tauri::command]
+fn frontend_ready(ms_since_navigation: f64) {
+    info!(
+        elapsed_ms = elapsed_since_start(),
+        navigation_ms = ms_since_navigation,
+        "frontend ready"
+    );
+}
+
 fn main() {
+    let process_started = Instant::now();
+    let _ = START.set(process_started);
+    let log_path = logging::init();
+    info!(
+        version = env!("CARGO_PKG_VERSION"),
+        log = log_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default(),
+        "OpusMate starting"
+    );
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .setup(|app| {
+        .setup(move |app| {
+            info!(elapsed_ms = elapsed_since_start(), "tauri setup started");
             let handle = app.handle().clone();
-            if let Ok(paths) = storage::resolve(&handle)
-                && let Some(window) = app.get_webview_window("main")
-                && let Some(state) = storage::load_window_state(Path::new(&paths.window_state))
-            {
-                let _ = window.set_size(tauri::PhysicalSize::new(state.width, state.height));
-                let _ = window.set_position(tauri::PhysicalPosition::new(state.x, state.y));
-                if state.maximized {
-                    let _ = window.maximize();
+            // Restaurar la geometría de la ventana no debe retrasar la creación
+            // del WebView ni la primera pintura.
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                if let Ok(paths) = storage::resolve(&handle)
+                    && let Some(window) = handle.get_webview_window("main")
+                    && let Some(state) = storage::load_window_state(Path::new(&paths.window_state))
+                {
+                    let _ = window.set_size(tauri::PhysicalSize::new(state.width, state.height));
+                    let _ = window.set_position(tauri::PhysicalPosition::new(state.x, state.y));
+                    if state.maximized {
+                        let _ = window.maximize();
+                    }
                 }
-            }
+                info!(
+                    elapsed_ms = started.elapsed().as_millis(),
+                    total_ms = elapsed_since_start(),
+                    "window state restored"
+                );
+            });
+            info!(elapsed_ms = elapsed_since_start(), "tauri setup finished");
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -995,8 +1132,13 @@ fn main() {
             show_in_explorer,
             convert_track,
             convert_queue,
-            cancel_operation
+            cancel_operation,
+            frontend_ready
         ])
         .run(tauri::generate_context!())
         .expect("No se pudo iniciar OpusMate");
+    info!(
+        elapsed_ms = process_started.elapsed().as_millis(),
+        "OpusMate stopped"
+    );
 }

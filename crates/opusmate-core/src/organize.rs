@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::error::io_error;
 use crate::metatags::{metadata_from_tags, read_tags};
 use crate::naming::{primary_artist, render_template, sanitize_filename};
+use crate::progress::{NoProgress, ProgressSink};
 use crate::{CoreError, Result};
 
 pub const DEFAULT_ORGANIZE_TEMPLATE: &str = "{artist}/{album}/{track} - {title}";
@@ -63,12 +64,23 @@ pub fn render_relative_path(template: &str, source: &Path) -> Result<PathBuf> {
 }
 
 pub fn organize_files(options: &OrganizeOptions) -> Vec<OrganizeResult> {
+    organize_files_with_progress(options, &NoProgress)
+}
+
+pub fn organize_files_with_progress(
+    options: &OrganizeOptions,
+    progress: &dyn ProgressSink,
+) -> Vec<OrganizeResult> {
     let mut used = HashSet::new();
-    options
-        .paths
-        .iter()
-        .map(|source| organize_one(source, options, &mut used))
-        .collect()
+    let mut results = Vec::new();
+    for (index, source) in options.paths.iter().enumerate() {
+        if progress.is_cancelled() {
+            break;
+        }
+        progress.update(index, options.paths.len(), source);
+        results.push(organize_one(source, options, &mut used));
+    }
+    results
 }
 
 fn organize_one(

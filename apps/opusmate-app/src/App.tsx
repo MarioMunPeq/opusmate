@@ -20,7 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes, PathField, SelectionPanel, type SelectionSummary } from "./components/SelectionControls";
 import { FeatureWorkbench } from "./components/FeatureWorkbench";
 import { SettingsPanel, type AppSettings } from "./components/SettingsPanel";
@@ -82,6 +82,7 @@ interface TaskEvent {
   total: number;
   percent: number;
   current: string;
+  step?: string | null;
   elapsedMs: number;
   speedPerSecond: number;
   etaSeconds: number | null;
@@ -202,6 +203,10 @@ function getErrorMessage(error: unknown): string {
   return detail;
 }
 
+function isCancelledError(error: unknown): boolean {
+  return String(error).toLocaleLowerCase().includes("cancelada");
+}
+
 function App() {
   const [section, setSection] = useState<Section>("Biblioteca");
   const [folder, setFolder] = useState("");
@@ -230,8 +235,6 @@ function App() {
   const [bitrate, setBitrate] = useState("128");
   const [customBitrate, setCustomBitrate] = useState(160);
   const [activeJob, setActiveJob] = useState("");
-  const [task, setTask] = useState<TaskEvent | null>(null);
-  const [taskVisible, setTaskVisible] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [database, setDatabase] = useState("");
   const [resultPath, setResultPath] = useState("");
@@ -257,6 +260,16 @@ function App() {
       localStorage.setItem(outputStorageKey, settings.output_directory);
     }
     document.documentElement.dataset.theme = settings.theme;
+  }, []);
+
+  const selectedTrackSet = useMemo(() => new Set(selectedTrackPaths), [selectedTrackPaths]);
+
+  // Callbacks estables: si se recrean en cada render, `memo(TrackRow)` deja de
+  // servir y toda la tabla visible se vuelve a pintar con cada evento global.
+  const toggleTrackSelection = useCallback((path: string, checked: boolean) => {
+    setSelectedTrackPaths((current) =>
+      checked ? [...current, path] : current.filter((item) => item !== path),
+    );
   }, []);
 
   const filteredTracks = useMemo(() => {
@@ -304,7 +317,14 @@ function App() {
     noticeTimer.current = window.setTimeout(() => setNotice(null), 7200);
   }, []);
 
-  // Escucha global: cualquier tarea del núcleo se ve desde cualquier sección.
+  const showTrackInExplorer = useCallback((path: string) => {
+    void invoke("show_in_explorer", { path }).catch((error: unknown) =>
+      announce("error", getErrorMessage(error)),
+    );
+  }, [announce]);
+
+  // Escucha global de finalización. El progreso frecuente lo consume la barra
+  // flotante aislada para no re-renderizar toda la aplicación.
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
@@ -312,24 +332,16 @@ function App() {
     void listen<TaskEvent>("task-progress", (event) => {
       if (!active) return;
       const payload = event.payload;
-      if (payload.stage === "running") {
-        setTask(payload);
-        setActiveJob(payload.jobId);
-        return;
-      }
-      setTask((current) => (current && current.jobId === payload.jobId ? { ...current, ...payload } : current));
-      setActiveJob((current) => (current === payload.jobId ? "" : current));
+      if (payload.stage === "running") return;
       setBusy(false);
       if (payload.stage === "finished") {
-        setTaskVisible(false);
         if (payload.undoAvailable) setUndoAvailable(true);
         const seconds = (payload.elapsedMs / 1000).toFixed(1).replace(".", ",");
         announce(payload.notice === "info" ? "info" : "success", `${payload.summary ?? `${payload.done} de ${payload.total} completados`} · ${seconds} s`, Boolean(payload.undoAvailable));
       } else if (payload.stage === "cancelled") {
-        setTaskVisible(false);
         announce("info", payload.summary ?? "Operación cancelada.");
-      } else {
-        setTaskVisible(false);
+      } else if (payload.summary) {
+        announce("error", payload.summary);
       }
     })
       .then((unlisten) => {
@@ -343,15 +355,10 @@ function App() {
     };
   }, [announce]);
 
-  // Evita parpadeos: la barra global solo aparece si la tarea tarda más de 300 ms.
   useEffect(() => {
-    if (!task || task.stage !== "running") {
-      setTaskVisible(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setTaskVisible(true), 300);
-    return () => window.clearTimeout(timer);
-  }, [task?.jobId, task?.stage]);
+    if (!isTauri()) return;
+    void invoke("frontend_ready", { msSinceNavigation: performance.now() }).catch(() => {});
+  }, []);
 
   const loadTrackPage = useCallback(async (query: string, offset: number, append: boolean) => {
     if (!isTauri() || !database || (append && tracksRequestBusy.current)) return;
@@ -403,15 +410,16 @@ function App() {
     if (!isTauri()) return;
     let active = true;
     void invoke<AppPaths>("app_paths")
-      .then(async (paths) => {
-        if (!active) return;
-        setDatabase(paths.database);
-        try {
-          const nextStats = await invoke<LibraryStats>("get_library_stats", { database: paths.database });
-          if (active) setStats(nextStats);
-        } catch {
-          if (active) setStats(null);
-        }
+      .then((paths) => {
+        if (active) setDatabase(paths.database);
+        // Las estadísticas se cargan en segundo plano; la tabla no espera.
+        void invoke<LibraryStats>("get_library_stats", { database: paths.database })
+          .then((nextStats) => {
+            if (active) setStats(nextStats);
+          })
+          .catch(() => {
+            if (active) setStats(null);
+          });
       })
       .catch((error: unknown) => announce("error", `No se pudo preparar la carpeta de datos: ${getErrorMessage(error)}`));
     return () => {
@@ -444,10 +452,10 @@ function App() {
   }, [commandOpen]);
 
   useEffect(() => {
-    if (!stats) return;
+    if (!database) return;
     const timer = window.setTimeout(() => void loadTrackPage(search, 0, false), 220);
     return () => window.clearTimeout(timer);
-  }, [loadTrackPage, search, stats]);
+  }, [database, loadTrackPage, search]);
 
   const rememberFolder = useCallback((path: string) => {
     setRecentFolders((current) => {
@@ -631,7 +639,11 @@ function App() {
       setSearch("");
       resetLibraryScroll();
     } catch (error) {
-      announce("error", `No se pudo completar el escaneo: ${getErrorMessage(error)}`);
+      if (isCancelledError(error)) {
+        announce("info", "Análisis de biblioteca cancelado.");
+      } else {
+        announce("error", `No se pudo completar el escaneo: ${getErrorMessage(error)}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -697,13 +709,17 @@ function App() {
         hiddenIssues: Math.max(0, issues.length - 40),
       });
     } catch (error) {
-      announce("error", `No se pudo completar la conversión: ${getErrorMessage(error)}`);
+      if (isCancelledError(error)) {
+        announce("info", "Conversión cancelada.");
+      } else {
+        announce("error", `No se pudo completar la conversión: ${getErrorMessage(error)}`);
+      }
     } finally {
       setActiveJob("");
     }
   }
 
-  async function cancelConversion(jobId = activeJob || task?.jobId) {
+  async function cancelConversion(jobId = activeJob) {
     if (!jobId) return;
     try {
       await invoke("cancel_operation", { jobId });
@@ -875,29 +891,24 @@ function App() {
                   >
                     <table>
                       <thead><tr>
-                        <th><input type="checkbox" aria-label="Seleccionar pistas visibles" checked={filteredTracks.length > 0 && filteredTracks.every((track) => selectedTrackPaths.includes(track.path))} onChange={(event) => setSelectedTrackPaths((current) => event.target.checked ? [...new Set([...current, ...filteredTracks.map((track) => track.path)])] : current.filter((path) => !filteredTracks.some((track) => track.path === path)))} /></th>
+                        <th><input type="checkbox" aria-label="Seleccionar pistas visibles" checked={filteredTracks.length > 0 && filteredTracks.every((track) => selectedTrackSet.has(track.path))} onChange={(event) => setSelectedTrackPaths((current) => event.target.checked ? [...new Set([...current, ...filteredTracks.map((track) => track.path)])] : current.filter((path) => !filteredTracks.some((track) => track.path === path)))} /></th>
                         <th><button className="table-sort" onClick={() => { setSortField("title"); setSortAscending((current) => sortField === "title" ? !current : true); resetLibraryScroll(); }}>PISTA ↕</button></th>
                         <th><button className="table-sort" onClick={() => { setSortField("artist"); setSortAscending((current) => sortField === "artist" ? !current : true); resetLibraryScroll(); }}>ARTISTA ↕</button></th>
                         <th><button className="table-sort" onClick={() => { setSortField("album"); setSortAscending((current) => sortField === "album" ? !current : true); resetLibraryScroll(); }}>ÁLBUM ↕</button></th>
                         <th>PORTADA</th><th>BITRATE</th><th>AVISOS</th><th>UBICACIÓN</th>
                       </tr></thead>
                       <tbody>
-                        <AnimatePresence initial={false}>
-                          {visibleTrackWindow.top > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={8} style={{ height: visibleTrackWindow.top, padding: 0 }} /></tr>}
-                          {visibleTrackWindow.tracks.map((track) => (
-                            <motion.tr key={track.path} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                              <td><input type="checkbox" checked={selectedTrackPaths.includes(track.path)} onChange={(event) => setSelectedTrackPaths((current) => event.target.checked ? [...current, track.path] : current.filter((path) => path !== track.path))} aria-label={`Seleccionar ${track.title || track.path}`} /></td>
-                              <td><div className="track-cell" title={track.path}><div className="track-art"><AudioLines size={15} /></div><div><strong>{track.title || "Título desconocido"}</strong><small>{track.artist || "Artista desconocido"}</small></div></div></td>
-                              <td>{track.artist || "—"}</td>
-                              <td>{track.album || "—"}</td>
-                              <td><span className={`cover-pill ${track.has_cover ? "yes" : ""}`}>{track.has_cover ? "Sí" : "No"}</span></td>
-                              <td>{track.bitrate_kbps ? `${track.bitrate_kbps} kbps` : "—"}</td>
-                              <td>{track.warning ? <span className="warning-dot" title={track.warning}>Aviso</span> : "—"}</td>
-                              <td><button className="table-action" title="Mostrar en el explorador" aria-label={`Mostrar ${track.title || track.path} en el explorador`} onClick={() => void invoke("show_in_explorer", { path: track.path }).catch((error: unknown) => announce("error", getErrorMessage(error)))}><FolderOpen size={15} /></button></td>
-                            </motion.tr>
-                          ))}
-                          {visibleTrackWindow.bottom > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={8} style={{ height: visibleTrackWindow.bottom, padding: 0 }} /></tr>}
-                        </AnimatePresence>
+                        {visibleTrackWindow.top > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={8} style={{ height: visibleTrackWindow.top, padding: 0 }} /></tr>}
+                        {visibleTrackWindow.tracks.map((track) => (
+                          <TrackRow
+                            key={track.path}
+                            track={track}
+                            selected={selectedTrackSet.has(track.path)}
+                            onToggle={toggleTrackSelection}
+                            onShow={showTrackInExplorer}
+                          />
+                        ))}
+                        {visibleTrackWindow.bottom > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={8} style={{ height: visibleTrackWindow.bottom, padding: 0 }} /></tr>}
                       </tbody>
                     </table>
                     {filteredTracks.length === 0 && (
@@ -1002,34 +1013,8 @@ function App() {
         </div>
       </section>
 
-      {taskVisible && task && task.stage === "running" && (
-        <motion.div
-          className="global-task"
-          role="status"
-          aria-live="polite"
-          initial={{ opacity: 0, y: -10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-        >
-          <div className="global-task-head">
-            <span className="global-task-name"><AudioLines size={15} /> {task.task}</span>
-            <span className="global-task-count">
-              {task.done.toLocaleString("es-ES")} / {task.total.toLocaleString("es-ES")}
-              {" · "}{Math.round(task.percent)} %
-            </span>
-            <span className="global-task-eta">
-              {task.speedPerSecond > 0 ? `${formatBytes(task.speedPerSecond)}/s` : "—"}
-              {" · "}
-              {task.etaSeconds !== null ? `${formatDuration(task.etaSeconds)} restantes` : "Calculando…"}
-            </span>
-            <button className="global-task-cancel" onClick={() => void cancelConversion(task.jobId)}>
-              <X size={14} /> Cancelar
-            </button>
-          </div>
-          <div className="global-task-track"><i style={{ width: `${task.percent}%` }} /></div>
-          <span className="global-task-current" title={task.current}>{fileName(task.current) || "Preparando…"}</span>
-        </motion.div>
-      )}
+      <TaskBar />
+
       {dragging && (
         <AnimatePresence>
           <motion.div className="drag-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -1088,6 +1073,119 @@ function App() {
         )}
       </AnimatePresence>
     </main>
+  );
+}
+
+const TrackRow = memo(function TrackRow({
+  track,
+  selected,
+  onToggle,
+  onShow,
+}: {
+  track: Track;
+  selected: boolean;
+  onToggle: (path: string, checked: boolean) => void;
+  onShow: (path: string) => void;
+}) {
+  return (
+    <tr>
+      <td><input type="checkbox" checked={selected} onChange={(event) => onToggle(track.path, event.target.checked)} aria-label={`Seleccionar ${track.title || track.path}`} /></td>
+      <td><div className="track-cell" title={track.path}><div className="track-art"><AudioLines size={15} /></div><div><strong>{track.title || "Título desconocido"}</strong><small>{track.artist || "Artista desconocido"}</small></div></div></td>
+      <td>{track.artist || "—"}</td>
+      <td>{track.album || "—"}</td>
+      <td><span className={`cover-pill ${track.has_cover ? "yes" : ""}`}>{track.has_cover ? "Sí" : "No"}</span></td>
+      <td>{track.bitrate_kbps ? `${track.bitrate_kbps} kbps` : "—"}</td>
+      <td>{track.warning ? <span className="warning-dot" title={track.warning}>Aviso</span> : "—"}</td>
+      <td><button className="table-action" title="Mostrar en el explorador" aria-label={`Mostrar ${track.title || track.path} en el explorador`} onClick={() => onShow(track.path)}><FolderOpen size={15} /></button></td>
+    </tr>
+  );
+});
+
+function TaskBar() {
+  const [task, setTask] = useState<TaskEvent | null>(null);
+  const [visible, setVisible] = useState(false);
+  const [stalled, setStalled] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    void listen<TaskEvent>("task-progress", (event) => {
+      if (!active) return;
+      const payload = event.payload;
+      if (payload.stage === "running") {
+        setTask(payload);
+        setCancelling(false);
+      } else {
+        setTask((current) => (current && current.jobId === payload.jobId ? { ...current, ...payload } : current));
+        setVisible(false);
+      }
+    })
+      .then((unlisten) => {
+        if (active) stop = unlisten;
+        else unlisten();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, []);
+
+  // Evita parpadeos en tareas muy cortas.
+  useEffect(() => {
+    if (!task || task.stage !== "running") {
+      setVisible(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setVisible(true), 300);
+    return () => window.clearTimeout(timer);
+  }, [task?.jobId, task?.stage]);
+
+  // Si en 5 s no ha llegado el primer progreso numérico, mostramos la fase.
+  const hasProgress = Boolean(task && task.done > 0);
+  useEffect(() => {
+    if (!task || task.stage !== "running" || hasProgress) {
+      setStalled(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setStalled(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [hasProgress, task?.jobId, task?.stage]);
+
+  if (!visible || !task || task.stage !== "running") return null;
+  const current = task.current ? fileName(task.current) : "";
+  const step = task.step || "Preparando…";
+  const detail = current || (stalled ? `${step} · todavía trabajando…` : step);
+
+  return (
+    <div className="global-task" role="status" aria-live="polite">
+      <div className="global-task-head">
+        <span className="global-task-name"><AudioLines size={15} /> {task.task}</span>
+        <span className="global-task-count">
+          {task.done.toLocaleString("es-ES")} / {task.total.toLocaleString("es-ES")}
+          {" · "}{Math.round(task.percent)} %
+        </span>
+        <span className="global-task-eta">
+          {task.speedPerSecond > 0 ? `${formatBytes(task.speedPerSecond)}/s` : "—"}
+          {" · "}
+          {task.etaSeconds !== null ? `${formatDuration(task.etaSeconds)} restantes` : "Calculando…"}
+        </span>
+        <button
+          className="global-task-cancel"
+          disabled={cancelling}
+          onClick={() => {
+            setCancelling(true);
+            void invoke("cancel_operation", { jobId: task.jobId }).catch(() => setCancelling(false));
+          }}
+        >
+          <X size={14} /> {cancelling ? "Cancelando…" : "Cancelar"}
+        </button>
+      </div>
+      <div className="global-task-track"><i style={{ width: `${task.percent}%` }} /></div>
+      <span className="global-task-current" title={task.current || step}>{detail}</span>
+    </div>
   );
 }
 

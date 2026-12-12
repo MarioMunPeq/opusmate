@@ -10,6 +10,7 @@ use lofty::tag::{Tag, TagExt};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::metatags::{first_value, read_tag_snapshot};
+use crate::progress::{NoProgress, ProgressSink};
 use crate::{CoreError, Result};
 
 const MUSICBRAINZ_API: &str = "https://musicbrainz.org/ws/2/release/";
@@ -604,8 +605,19 @@ pub fn remove_covers(audio: &Path, dry_run: bool) -> Result<CoverResult> {
 }
 
 pub fn find_missing_covers(paths: &[PathBuf]) -> Result<Vec<MissingCover>> {
+    find_missing_covers_with_progress(paths, &NoProgress)
+}
+
+pub fn find_missing_covers_with_progress(
+    paths: &[PathBuf],
+    progress: &dyn ProgressSink,
+) -> Result<Vec<MissingCover>> {
     let mut missing = Vec::new();
-    for audio in paths {
+    for (index, audio) in paths.iter().enumerate() {
+        if progress.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        progress.update(index, paths.len(), audio);
         let tagged_file = read_tagged_file(audio)?;
         let has_cover = tagged_file
             .primary_tag()
@@ -617,6 +629,7 @@ pub fn find_missing_covers(paths: &[PathBuf]) -> Result<Vec<MissingCover>> {
             });
         }
     }
+    progress.update(paths.len(), paths.len(), Path::new(""));
     Ok(missing)
 }
 

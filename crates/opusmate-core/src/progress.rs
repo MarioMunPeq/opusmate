@@ -12,6 +12,11 @@ pub trait ProgressSink: Send + Sync {
     /// `total == 0` significa que todavía no se conoce el total.
     fn update(&self, done: usize, total: usize, current: &Path);
 
+    /// Informa de la fase actual ("Abriendo base de datos…", "Leyendo
+    /// etiquetas…"). Se usa para que la interfaz muestre algo útil mientras
+    /// todavía no hay progreso numérico.
+    fn stage(&self, _label: &str) {}
+
     /// Indica si el usuario pidió cancelar.
     fn is_cancelled(&self) -> bool {
         false

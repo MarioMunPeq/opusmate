@@ -1,15 +1,19 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
+use rayon::prelude::*;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use walkdir::WalkDir;
 
 use crate::audio_analysis::{AudioProbe, probe_audio_info};
 use crate::compare::{LibrarySavings, savings_from_totals};
-use crate::duplicates::hash_file;
+use crate::duplicates::hash_file_with_progress;
 use crate::formats::AudioFormat;
 use crate::metatags::{TagSnapshot, first_value, read_tag_snapshot};
+use crate::progress::{NoProgress, ProgressSink};
 use crate::{CoreError, Result, error::io_error};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -47,13 +51,13 @@ pub struct LibraryStats {
 }
 
 pub fn scan_library(root: &Path, database: &Path) -> Result<LibraryScanSummary> {
-    scan_library_with_progress(root, database, &crate::progress::NoProgress)
+    scan_library_with_progress(root, database, &NoProgress)
 }
 
 pub fn scan_library_with_progress(
     root: &Path,
     database: &Path,
-    progress: &dyn crate::progress::ProgressSink,
+    progress: &dyn ProgressSink,
 ) -> Result<LibraryScanSummary> {
     if !root.is_dir() {
         return Err(CoreError::InvalidInput(format!(
@@ -62,6 +66,7 @@ pub fn scan_library_with_progress(
         )));
     }
 
+    progress.stage("Abriendo base de datos…");
     if let Some(parent) = database
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -69,67 +74,118 @@ pub fn scan_library_with_progress(
         std::fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
     }
     let mut connection = open_library(database)?;
-    let total_hint = count_audio_files(root)?;
 
-    let transaction = connection.transaction()?;
+    progress.stage("Buscando archivos de audio…");
+    let mut files = Vec::new();
+    for entry in WalkDir::new(root).follow_links(false) {
+        if progress.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        let entry = entry?;
+        if entry.file_type().is_file() && AudioFormat::from_path(entry.path()).is_some() {
+            files.push(entry.into_path());
+            if files.len() % 256 == 0 {
+                let last = files.last().cloned().unwrap_or_else(|| root.to_path_buf());
+                progress.update(0, 0, &last);
+            }
+        }
+    }
+    let total = files.len();
+    progress.update(0, total, root);
+
+    progress.stage("Comprobando cambios…");
     let mut summary = LibraryScanSummary {
         root: root.to_path_buf(),
-        total: 0,
+        total,
         added: 0,
         updated: 0,
         unchanged: 0,
         warnings: 0,
     };
-
-    let mut processed = 0;
-    for entry in WalkDir::new(root).follow_links(false) {
-        let entry = entry?;
-        if !entry.file_type().is_file() || AudioFormat::from_path(entry.path()).is_none() {
-            continue;
-        }
+    let mut items = Vec::with_capacity(total);
+    for path in files {
         if progress.is_cancelled() {
             return Err(CoreError::Cancelled);
         }
-        progress.update(processed, total_hint, entry.path());
-        processed += 1;
-        summary.total += 1;
-        let path = entry.path();
-        let metadata = entry.metadata()?;
+        let metadata = std::fs::metadata(&path).map_err(|error| io_error(&path, error))?;
         let modified_ns = metadata
             .modified()
             .ok()
             .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|duration| duration.as_nanos().min(i64::MAX as u128) as i64)
             .unwrap_or_default();
-        let path_key = canonical_or_absolute(path);
-        let previous: Option<(i64, i64)> = transaction
+        let path_key = canonical_or_absolute(&path);
+        let previous: Option<(i64, i64)> = connection
             .query_row(
                 "SELECT size, mtime_ns FROM files WHERE path = ?1",
                 [&path_key],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let format =
-            AudioFormat::from_path(path).expect("audio extension was checked before processing");
+        let format = AudioFormat::from_path(&path)
+            .expect("audio extension was checked before processing")
+            .extension();
         let size = metadata.len().min(i64::MAX as u64) as i64;
+        let unchanged = previous.is_some_and(|(old_size, old_modified)| {
+            old_size == size && old_modified == modified_ns
+        });
+        if unchanged {
+            summary.unchanged += 1;
+        }
+        items.push(ScanItem {
+            path,
+            path_key,
+            size,
+            modified_ns,
+            format,
+            exists: previous.is_some(),
+            unchanged,
+        });
+    }
 
-        match previous {
-            Some((old_size, old_modified)) if old_size == size && old_modified == modified_ns => {
-                summary.unchanged += 1;
+    // La lectura de etiquetas/hashes se paraleliza y no toca SQLite. Así no se
+    // mantiene ningún bloqueo de escritura mientras se procesan los archivos.
+    progress.stage("Leyendo etiquetas…");
+    let processed = AtomicUsize::new(0);
+    let prepared = items
+        .into_par_iter()
+        .map(|item| {
+            if progress.is_cancelled() {
+                return Err(CoreError::Cancelled);
             }
-            Some(_) => {
-                let indexed = index_file(path, size);
-                summary.warnings += usize::from(indexed.warning.is_some());
+            let indexed = if item.unchanged {
+                None
+            } else {
+                Some(index_file_with_progress(&item.path, item.size, progress)?)
+            };
+            let done = processed.fetch_add(1, Ordering::Relaxed) + 1;
+            progress.update(done, total, &item.path);
+            Ok(PreparedFile { item, indexed })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    progress.stage("Guardando índice…");
+    for chunk in prepared.chunks(256) {
+        if progress.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        let transaction = connection.transaction()?;
+        for entry in chunk {
+            let Some(indexed) = &entry.indexed else {
+                continue;
+            };
+            summary.warnings += usize::from(indexed.warning.is_some());
+            if entry.item.exists {
                 transaction.execute(
                     "UPDATE files SET size = ?2, mtime_ns = ?3, format = ?4, status = 'pending',
                         hash = ?5, artist = ?6, title = ?7, album = ?8, has_cover = ?9,
                         bitrate_kbps = ?10, duration_seconds = ?11, warning = ?12
                      WHERE path = ?1",
                     params![
-                        path_key,
-                        size,
-                        modified_ns,
-                        format.extension(),
+                        entry.item.path_key,
+                        entry.item.size,
+                        entry.item.modified_ns,
+                        entry.item.format,
                         indexed.hash,
                         indexed.artist,
                         indexed.title,
@@ -141,20 +197,17 @@ pub fn scan_library_with_progress(
                     ],
                 )?;
                 summary.updated += 1;
-            }
-            None => {
-                let indexed = index_file(path, size);
-                summary.warnings += usize::from(indexed.warning.is_some());
+            } else {
                 transaction.execute(
                     "INSERT INTO files(
                         path, size, mtime_ns, format, hash, artist, title, album, has_cover,
                         bitrate_kbps, duration_seconds, warning
                      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                     params![
-                        path_key,
-                        size,
-                        modified_ns,
-                        format.extension(),
+                        entry.item.path_key,
+                        entry.item.size,
+                        entry.item.modified_ns,
+                        entry.item.format,
                         indexed.hash,
                         indexed.artist,
                         indexed.title,
@@ -168,21 +221,25 @@ pub fn scan_library_with_progress(
                 summary.added += 1;
             }
         }
+        transaction.commit()?;
     }
-    transaction.commit()?;
-    progress.update(processed, total_hint.max(processed), root);
+    progress.update(total, total, root);
     Ok(summary)
 }
 
-fn count_audio_files(root: &Path) -> Result<usize> {
-    let mut total = 0;
-    for entry in WalkDir::new(root).follow_links(false) {
-        let entry = entry?;
-        if entry.file_type().is_file() && AudioFormat::from_path(entry.path()).is_some() {
-            total += 1;
-        }
-    }
-    Ok(total)
+struct ScanItem {
+    path: PathBuf,
+    path_key: String,
+    size: i64,
+    modified_ns: i64,
+    format: &'static str,
+    exists: bool,
+    unchanged: bool,
+}
+
+struct PreparedFile {
+    item: ScanItem,
+    indexed: Option<IndexedFile>,
 }
 
 pub fn discover_audio_files(root: &Path) -> Result<Vec<PathBuf>> {
@@ -420,8 +477,12 @@ fn open_library(database: &Path) -> Result<Connection> {
         std::fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
     }
     let connection = Connection::open(database).map_err(CoreError::Database)?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(CoreError::Database)?;
     connection.execute_batch(
         "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
          CREATE TABLE IF NOT EXISTS files (
              path TEXT PRIMARY KEY NOT NULL,
              size INTEGER NOT NULL,
@@ -480,9 +541,18 @@ struct IndexedFile {
 }
 
 fn index_file(path: &Path, size: i64) -> IndexedFile {
+    index_file_with_progress(path, size, &NoProgress).expect("NoProgress never cancels")
+}
+
+fn index_file_with_progress(
+    path: &Path,
+    size: i64,
+    progress: &dyn ProgressSink,
+) -> Result<IndexedFile> {
     let mut warnings = Vec::new();
-    let hash = match hash_file(path) {
+    let hash = match hash_file_with_progress(path, progress) {
         Ok(hash) => Some(hash),
+        Err(CoreError::Cancelled) => return Err(CoreError::Cancelled),
         Err(error) => {
             warnings.push(error.to_string());
             None
@@ -512,7 +582,7 @@ fn index_file(path: &Path, size: i64) -> IndexedFile {
     let bitrate_kbps = probe.duration_seconds.and_then(|duration| {
         (duration > 0.0).then(|| (size as f64 * 8.0 / duration / 1000.0).round() as u32)
     });
-    IndexedFile {
+    Ok(IndexedFile {
         hash,
         artist: first_value(&snapshot.tags, "artist").to_owned(),
         title: first_value(&snapshot.tags, "title").to_owned(),
@@ -521,7 +591,7 @@ fn index_file(path: &Path, size: i64) -> IndexedFile {
         bitrate_kbps,
         duration_seconds: probe.duration_seconds,
         warning: (!warnings.is_empty()).then(|| warnings.join(" | ")),
-    }
+    })
 }
 
 fn canonical_or_absolute(path: &Path) -> String {

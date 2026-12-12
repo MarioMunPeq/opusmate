@@ -2,26 +2,28 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use opusmate_core::audio_analysis::{analyze_audio, compare_audio_files, detect_fake_lossless};
-use opusmate_core::backup::{Backup, create_backup, restore_backup};
+use opusmate_core::backup::{Backup, create_backup_with_progress, restore_backup};
 use opusmate_core::bitrate::{BitrateChoice, resolve_bitrate};
 use opusmate_core::compare::Comparison;
 use opusmate_core::convert::{ConversionOptions, convert_file};
 use opusmate_core::covers::{
-    embed_cover, extract_cover, fetch_cover, find_missing_covers, remove_covers, resize_cover,
+    embed_cover, extract_cover, fetch_cover, find_missing_covers_with_progress, remove_covers,
+    resize_cover,
 };
 use opusmate_core::cue::{CueSplitOptions, load_cue, split_cue};
-use opusmate_core::duplicates::{DuplicateMode, find_duplicates_with_options, move_duplicate};
+use opusmate_core::duplicates::{DuplicateMode, find_duplicates_with_progress, move_duplicate};
 use opusmate_core::formats::{AudioFormat, OutputFormat};
 use opusmate_core::metadata::{
-    TextRules, find_incomplete, normalize_tags, parse_filename, rename_from_tags,
+    TextRules, find_incomplete_with_progress, normalize_tags_with_progress, parse_filename,
+    rename_from_tags_with_progress,
 };
 use opusmate_core::metatags::{TagUpdates, first_value, read_tag_snapshot, read_tags, write_tags};
 use opusmate_core::naming::sanitize_filename;
-use opusmate_core::organize::{OrganizeOptions, organize_files};
+use opusmate_core::organize::{OrganizeOptions, organize_files_with_progress};
 use opusmate_core::playlist::{build_m3u, write_m3u};
 use opusmate_core::r128::{apply_opus_gain, gain_for_target_lufs};
 use opusmate_core::reports::{ReportFormat, write_report};
-use opusmate_core::watermarks::{WatermarkRules, clean_text, detect_watermarks};
+use opusmate_core::watermarks::{WatermarkRules, clean_text, detect_watermarks_with_progress};
 use opusmate_core::{CoreError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -78,22 +80,23 @@ pub fn analyze_with_progress(
     options: &Value,
     progress: &dyn opusmate_core::progress::ProgressSink,
 ) -> Result<ToolAnalysis> {
+    progress.stage("Preparando análisis…");
     match operation {
         "compare" => analyze_compare(paths, options),
-        "watermarks" => analyze_watermarks(paths, options),
-        "metadata-normalize" => analyze_metadata_normalize(paths, options),
-        "metadata-incomplete" => analyze_metadata_incomplete(paths, options),
+        "watermarks" => analyze_watermarks(paths, options, progress),
+        "metadata-normalize" => analyze_metadata_normalize(paths, options, progress),
+        "metadata-incomplete" => analyze_metadata_incomplete(paths, options, progress),
         "metadata-prune" => analyze_metadata_prune(paths, options, progress),
         "metadata-autofill" => analyze_metadata_autofill(paths, options, progress),
-        "metadata-rename" => analyze_metadata_rename(paths, options),
+        "metadata-rename" => analyze_metadata_rename(paths, options, progress),
         "metadata-edit" => analyze_metadata_edit(paths, options, progress),
-        "duplicates" => analyze_duplicates(paths, options),
-        "covers-missing" => analyze_missing_covers(paths),
+        "duplicates" => analyze_duplicates(paths, options, progress),
+        "covers-missing" => analyze_missing_covers(paths, progress),
         "covers-remove" | "covers-extract" | "covers-fetch" | "covers-embed" => {
             analyze_cover_operation(operation, paths, progress)
         }
         "covers-resize" => analyze_cover_resize(options),
-        "organize" => analyze_organize(paths, options),
+        "organize" => analyze_organize(paths, options, progress),
         "playlist" => analyze_playlist(paths, options),
         "cue" => analyze_cue(options),
         "corrupt" => analyze_corrupt(paths, options, progress),
@@ -129,7 +132,8 @@ pub fn apply_with_progress(
     if operation_needs_backup(operation) {
         let paths = unique_paths(&selected);
         let destination = option_path(options, "backupDirectory");
-        match create_backup(&paths, destination.as_deref(), operation) {
+        progress.stage("Creando copia de seguridad…");
+        match create_backup_with_progress(&paths, destination.as_deref(), operation, progress) {
             Ok(backup) => undo.backup = Some(backup),
             Err(error) => {
                 return Err(ToolApplyFailure {
@@ -193,7 +197,7 @@ fn apply_inner(
         "covers-fetch" | "covers-missing" => apply_fetch_covers(changes, options, progress),
         "covers-embed" => apply_embed_covers(changes, options, progress),
         "covers-resize" => apply_resize_cover(options, undo),
-        "organize" => apply_organize(changes, options, undo),
+        "organize" => apply_organize(changes, options, undo, progress),
         "playlist" => apply_playlist(changes, options, undo),
         "cue" => apply_cue(options, undo),
         "normalize-r128" => apply_r128(changes, progress),
@@ -430,7 +434,12 @@ fn apply_resize_cover(options: &Value, undo: &mut ToolUndo) -> Result<Value> {
     Ok(json!({ "output": destination }))
 }
 
-fn apply_organize(changes: &[ToolChange], options: &Value, undo: &mut ToolUndo) -> Result<Value> {
+fn apply_organize(
+    changes: &[ToolChange],
+    options: &Value,
+    undo: &mut ToolUndo,
+    progress: &dyn opusmate_core::progress::ProgressSink,
+) -> Result<Value> {
     let paths = changes
         .iter()
         .map(|change| PathBuf::from(&change.path))
@@ -438,13 +447,18 @@ fn apply_organize(changes: &[ToolChange], options: &Value, undo: &mut ToolUndo) 
     let destination = option_path(options, "destination").ok_or_else(|| {
         CoreError::InvalidInput("Elige la carpeta de destino para organizar.".to_owned())
     })?;
-    let results = organize_files(&OrganizeOptions {
-        paths,
-        destination,
-        template: option_text(options, "template", "{artist}/{album}/{track} - {title}"),
-        move_files: option_bool(options, "moveFiles", false),
-        dry_run: false,
-    });
+    progress.stage("Organizando archivos…");
+    let results = organize_files_with_progress(
+        &OrganizeOptions {
+            paths,
+            destination,
+            template: option_text(options, "template", "{artist}/{album}/{track} - {title}"),
+            move_files: option_bool(options, "moveFiles", false),
+            dry_run: false,
+        },
+        progress,
+    );
+    ensure_not_cancelled(progress)?;
     for result in &results {
         if result.error.is_none()
             && let Some(path) = &result.destination
@@ -698,13 +712,18 @@ fn analyze_compare(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> {
     })
 }
 
-fn analyze_watermarks(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> {
+fn analyze_watermarks(
+    paths: &[PathBuf],
+    options: &Value,
+    progress: &dyn opusmate_core::progress::ProgressSink,
+) -> Result<ToolAnalysis> {
     let rules = option_path(options, "rules")
         .map(|path| WatermarkRules::from_file(&path))
         .transpose()?
         .unwrap_or_default();
     let include_filenames = option_bool(options, "includeFilenames", true);
-    let hits = detect_watermarks(paths, &rules, include_filenames)?;
+    progress.stage("Leyendo etiquetas…");
+    let hits = detect_watermarks_with_progress(paths, &rules, include_filenames, progress)?;
     let rows = hits
         .into_iter()
         .enumerate()
@@ -733,10 +752,15 @@ fn analyze_watermarks(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis
     })
 }
 
-fn analyze_metadata_normalize(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> {
+fn analyze_metadata_normalize(
+    paths: &[PathBuf],
+    options: &Value,
+    progress: &dyn opusmate_core::progress::ProgressSink,
+) -> Result<ToolAnalysis> {
     let rules = text_rules(options)?;
     let fields = option_strings(options, "fields", &["title", "artist", "album", "genre"]);
-    let changes = normalize_tags(paths, &fields, &rules, true)?;
+    progress.stage("Leyendo etiquetas…");
+    let changes = normalize_tags_with_progress(paths, &fields, &rules, true, progress)?;
     let rows = changes
         .into_iter()
         .enumerate()
@@ -760,9 +784,14 @@ fn analyze_metadata_normalize(paths: &[PathBuf], options: &Value) -> Result<Tool
     })
 }
 
-fn analyze_metadata_incomplete(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> {
+fn analyze_metadata_incomplete(
+    paths: &[PathBuf],
+    options: &Value,
+    progress: &dyn opusmate_core::progress::ProgressSink,
+) -> Result<ToolAnalysis> {
     let required = option_strings(options, "fields", &["artist", "title", "album"]);
-    let incomplete = find_incomplete(paths, &required)?;
+    progress.stage("Leyendo etiquetas…");
+    let incomplete = find_incomplete_with_progress(paths, &required, progress)?;
     let rows = incomplete
         .into_iter()
         .flat_map(|entry| {
@@ -805,6 +834,7 @@ fn analyze_metadata_prune(
     } else {
         fields
     };
+    progress.stage("Leyendo etiquetas…");
     let mut rows = Vec::new();
     for (path_index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
@@ -840,6 +870,7 @@ fn analyze_metadata_autofill(
 ) -> Result<ToolAnalysis> {
     let template = option_text(options, "template", "{track:02} - {artist} - {title}");
     let overwrite = option_bool(options, "overwrite", false);
+    progress.stage("Leyendo etiquetas…");
     let mut rows = Vec::new();
     for (path_index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
@@ -870,9 +901,14 @@ fn analyze_metadata_autofill(
     })
 }
 
-fn analyze_metadata_rename(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> {
+fn analyze_metadata_rename(
+    paths: &[PathBuf],
+    options: &Value,
+    progress: &dyn opusmate_core::progress::ProgressSink,
+) -> Result<ToolAnalysis> {
     let template = option_text(options, "template", "{artist} - {title}");
-    let results = rename_from_tags(paths, &template, true)?;
+    progress.stage("Leyendo etiquetas…");
+    let results = rename_from_tags_with_progress(paths, &template, true, progress)?;
     let rows = results
         .into_iter()
         .enumerate()
@@ -925,6 +961,7 @@ fn analyze_metadata_edit(
             "Escribe el valor que quieres aplicar al campo.".to_owned(),
         ));
     }
+    progress.stage("Leyendo etiquetas…");
     let mut rows = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
@@ -951,14 +988,25 @@ fn analyze_metadata_edit(
     })
 }
 
-fn analyze_duplicates(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> {
+fn analyze_duplicates(
+    paths: &[PathBuf],
+    options: &Value,
+    progress: &dyn opusmate_core::progress::ProgressSink,
+) -> Result<ToolAnalysis> {
     let mode = duplicate_mode(&option_text(options, "mode", "hash"))?;
     let tolerance = options
         .get("durationTolerance")
         .and_then(Value::as_f64)
         .unwrap_or(2.0);
     let fpcalc = option_path(options, "fpcalc");
-    let groups = find_duplicates_with_options(paths, mode, tolerance, fpcalc.as_deref())?;
+    progress.stage(match mode {
+        DuplicateMode::Hash => "Calculando hashes…",
+        DuplicateMode::Tags => "Leyendo etiquetas…",
+        DuplicateMode::Duration | DuplicateMode::Fingerprint => "Analizando audio…",
+        DuplicateMode::Name => "Comparando nombres…",
+    });
+    let groups =
+        find_duplicates_with_progress(paths, mode, tolerance, fpcalc.as_deref(), progress)?;
     let mut rows = Vec::new();
     for (group_index, group) in groups.iter().enumerate() {
         for (path_index, path) in group.paths.iter().enumerate() {
@@ -985,8 +1033,12 @@ fn analyze_duplicates(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis
     })
 }
 
-fn analyze_missing_covers(paths: &[PathBuf]) -> Result<ToolAnalysis> {
-    let missing = find_missing_covers(paths)?;
+fn analyze_missing_covers(
+    paths: &[PathBuf],
+    progress: &dyn opusmate_core::progress::ProgressSink,
+) -> Result<ToolAnalysis> {
+    progress.stage("Leyendo carátulas…");
+    let missing = find_missing_covers_with_progress(paths, progress)?;
     let rows = missing
         .into_iter()
         .enumerate()
@@ -1015,6 +1067,7 @@ fn analyze_cover_operation(
     paths: &[PathBuf],
     progress: &dyn opusmate_core::progress::ProgressSink,
 ) -> Result<ToolAnalysis> {
+    progress.stage("Leyendo carátulas…");
     let mut rows = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
@@ -1093,18 +1146,27 @@ fn analyze_cover_resize(options: &Value) -> Result<ToolAnalysis> {
     })
 }
 
-fn analyze_organize(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> {
+fn analyze_organize(
+    paths: &[PathBuf],
+    options: &Value,
+    progress: &dyn opusmate_core::progress::ProgressSink,
+) -> Result<ToolAnalysis> {
     let destination = option_path(options, "destination").ok_or_else(|| {
         CoreError::InvalidInput("Elige la carpeta de destino para organizar.".to_owned())
     })?;
     let template = option_text(options, "template", "{artist}/{album}/{track} - {title}");
-    let results = organize_files(&OrganizeOptions {
-        paths: paths.to_vec(),
-        destination,
-        template,
-        move_files: false,
-        dry_run: true,
-    });
+    progress.stage("Leyendo etiquetas…");
+    let results = organize_files_with_progress(
+        &OrganizeOptions {
+            paths: paths.to_vec(),
+            destination,
+            template,
+            move_files: false,
+            dry_run: true,
+        },
+        progress,
+    );
+    ensure_not_cancelled(progress)?;
     let rows = results
         .into_iter()
         .enumerate()
@@ -1213,6 +1275,7 @@ fn analyze_corrupt(
     progress: &dyn opusmate_core::progress::ProgressSink,
 ) -> Result<ToolAnalysis> {
     let ffmpeg = option_path(options, "ffmpeg");
+    progress.stage("Analizando audio…");
     let mut rows = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
@@ -1260,6 +1323,7 @@ fn analyze_fake_lossless(
         .and_then(Value::as_u64)
         .unwrap_or(16_000) as u32;
     let ffmpeg = option_path(options, "ffmpeg");
+    progress.stage("Analizando espectro…");
     let mut rows = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
@@ -1300,6 +1364,7 @@ fn analyze_r128(
         .get("targetLufs")
         .and_then(Value::as_f64)
         .unwrap_or(-18.0);
+    progress.stage("Midiendo loudness…");
     let mut rows = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
@@ -1374,6 +1439,7 @@ fn analyze_report(
     options: &Value,
     progress: &dyn opusmate_core::progress::ProgressSink,
 ) -> Result<ToolAnalysis> {
+    progress.stage("Recopilando datos…");
     let rows = paths
         .iter()
         .enumerate()

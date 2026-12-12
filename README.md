@@ -42,7 +42,9 @@ redistribuir, hay que verificar las obligaciones de avisos, fuentes y
 componentes de esa compilación; incluir el aviso por sí solo no sustituye esas
 obligaciones. Las compilaciones LGPL y GPL tienen condiciones distintas: si se
 sustituye el ejecutable, hay que cumplir y documentar la licencia de esa
-compilación.
+compilación. Consulta [docs/ffmpeg.md](docs/ffmpeg.md) para el tamaño actual, la
+lista de códecs necesarios, cómo probar una compilación recortada (solo si baja
+claramente de 127 MB) y el análisis del modo ejecutable único.
 
 ## Compilar y ejecutar
 

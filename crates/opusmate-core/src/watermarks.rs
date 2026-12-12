@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 use crate::metatags::{TagUpdates, read_tags, write_tags};
 use crate::naming::sanitize_filename;
+use crate::progress::{NoProgress, ProgressSink};
 use crate::{CoreError, Result};
 
 const DEFAULT_PATTERNS: &[&str] = &[
@@ -176,11 +177,24 @@ pub fn detect_watermarks(
     rules: &WatermarkRules,
     include_filenames: bool,
 ) -> Result<Vec<WatermarkHit>> {
+    detect_watermarks_with_progress(paths, rules, include_filenames, &NoProgress)
+}
+
+pub fn detect_watermarks_with_progress(
+    paths: &[PathBuf],
+    rules: &WatermarkRules,
+    include_filenames: bool,
+    progress: &dyn ProgressSink,
+) -> Result<Vec<WatermarkHit>> {
     rules.validate()?;
     let mut hits = Vec::new();
     let mut counts: HashMap<(String, String), usize> = HashMap::new();
     let mut tags_by_path = BTreeMap::new();
-    for path in paths {
+    for (index, path) in paths.iter().enumerate() {
+        if progress.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        progress.update(index, paths.len(), path);
         let tags = read_tags(path)?;
         for (field, values) in &tags {
             for value in values {
@@ -225,6 +239,9 @@ pub fn detect_watermarks(
     }
 
     for (path, tags) in tags_by_path {
+        if progress.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
         for (field, values) in tags {
             if !rules.frequency_fields.iter().any(|name| name == &field) {
                 continue;
@@ -259,6 +276,7 @@ pub fn detect_watermarks(
                 &right.text,
             ))
     });
+    progress.update(paths.len(), paths.len(), Path::new(""));
     Ok(hits)
 }
 

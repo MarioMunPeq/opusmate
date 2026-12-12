@@ -4,8 +4,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
-const archiveUrl =
+const defaultArchiveUrl =
   "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-8.1.zip";
+// Solo se acepta un FFmpeg propio si es claramente más pequeño que el paquete
+// LGPL completo. Ver docs/ffmpeg.md.
+const trimmedArchiveUrl = process.env.OPUSMATE_FFMPEG_ARCHIVE?.trim();
+const archiveUrl = trimmedArchiveUrl || defaultArchiveUrl;
+const maxTrimmedBytes = 110 * 1024 * 1024;
 const appRoot = path.resolve(import.meta.dirname, "..");
 const resourceDirectory = path.join(appRoot, "src-tauri", "target", "ffmpeg-resources");
 const scratchDirectory = await mkdtemp(path.join(tmpdir(), "opusmate-ffmpeg-"));
@@ -83,6 +88,16 @@ try {
       "utf8",
     );
     console.log("FFmpeg LGPL preparado como recurso de OpusMate.");
+  }
+
+  const details = await stat(executableDestination);
+  const sizeMiB = details.size / (1024 * 1024);
+  console.log(`FFmpeg listo: ${sizeMiB.toFixed(1)} MiB (${details.size} bytes).`);
+  if (trimmedArchiveUrl && details.size >= maxTrimmedBytes) {
+    throw new Error(
+      `El FFmpeg recortado ocupa ${sizeMiB.toFixed(1)} MiB y no está significativamente por debajo de 127 MB. ` +
+        "Usa el paquete LGPL completo o reduce más la compilación (ver docs/ffmpeg.md).",
+    );
   }
 } finally {
   await rm(scratchDirectory, { recursive: true, force: true });

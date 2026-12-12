@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::error::io_error;
+use crate::progress::{NoProgress, ProgressSink};
 use crate::{CoreError, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +38,15 @@ pub fn default_backup_root() -> PathBuf {
 }
 
 pub fn create_backup(paths: &[PathBuf], destination: Option<&Path>, label: &str) -> Result<Backup> {
+    create_backup_with_progress(paths, destination, label, &NoProgress)
+}
+
+pub fn create_backup_with_progress(
+    paths: &[PathBuf],
+    destination: Option<&Path>,
+    label: &str,
+    progress: &dyn ProgressSink,
+) -> Result<Backup> {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -65,7 +75,12 @@ pub fn create_backup(paths: &[PathBuf], destination: Option<&Path>, label: &str)
 
     let mut entries = Vec::new();
     let mut used_names = HashSet::new();
-    for source in paths {
+    for (index, source) in paths.iter().enumerate() {
+        if progress.is_cancelled() {
+            let _ = std::fs::remove_dir_all(&directory);
+            return Err(CoreError::Cancelled);
+        }
+        progress.update(index, paths.len(), source);
         if !source.is_file() {
             continue;
         }
