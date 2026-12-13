@@ -174,17 +174,15 @@ fn copy_or_move(source: &Path, destination: &Path, move_file: bool) -> Result<()
     }
     drop(output);
 
-    if move_file {
-        if let Err(error) = std::fs::remove_file(source) {
-            if let Err(cleanup_error) = std::fs::remove_file(destination) {
-                return Err(CoreError::Metadata(format!(
-                    "No se pudo retirar el origen {} ({error}); la copia quedó en {} y tampoco se pudo revertir ({cleanup_error}).",
-                    source.display(),
-                    destination.display()
-                )));
-            }
-            return Err(io_error(source, error));
+    if move_file && let Err(error) = std::fs::remove_file(source) {
+        if let Err(cleanup_error) = std::fs::remove_file(destination) {
+            return Err(CoreError::Metadata(format!(
+                "No se pudo retirar el origen {} ({error}); la copia quedó en {} y tampoco se pudo revertir ({cleanup_error}).",
+                source.display(),
+                destination.display()
+            )));
         }
+        return Err(io_error(source, error));
     }
     Ok(())
 }

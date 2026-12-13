@@ -149,12 +149,12 @@ pub fn write_tags(path: &Path, updates: &TagUpdates, dry_run: bool) -> Result<Ta
         let field = canonical_field(name).expect("fields were validated before writing");
         let key = item_key(field);
         tag.remove_key(key);
-        if let Some(value) = value {
-            if !tag.insert_text(key, value.clone()) {
-                return Err(CoreError::Metadata(format!(
-                    "El formato no admite el campo «{field}»."
-                )));
-            }
+        if let Some(value) = value
+            && !tag.insert_text(key, value.clone())
+        {
+            return Err(CoreError::Metadata(format!(
+                "El formato no admite el campo «{field}»."
+            )));
         }
     }
     tag.save_to_path(path, WriteOptions::default())

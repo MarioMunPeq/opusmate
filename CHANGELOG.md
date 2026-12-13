@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.5.0
+
+- Marcas de agua en nombres de archivo: la detección y la limpieza cubren
+  sufijos de descarga como `_spotdown.org`, `(1)`, `y2mate`, `ytmp3` y dominios
+  habituales. La limpieza se aplica antes de calcular el destino y conserva
+  títulos, artistas, álbumes, géneros, años y números de pista.
+- Conversión sin `ffprobe`: el bitrate y la duración se leen con `lofty`, se
+  completan con la salida informativa de `ffmpeg -i` y, si faltan, se estiman
+  por tamaño y duración. Si el original no se puede medir, se convierte con la
+  calidad elegida y se muestra un aviso claro, sin mencionar herramientas
+  internas ni pedir `--source-kbps`.
+- Opciones de Convertir en la interfaz: normalización R128 con objetivo LUFS
+  (solo Opus), limpieza de marcas de agua en nombre y etiquetas, conservación
+  de carátulas, plantilla de nombre y selector exclusivo entre subcarpeta
+  `/opus` junto al origen u otra carpeta. La ruta final se previsualiza antes
+  de convertir.
+- Resumen de conversión más útil: antes/después, ahorro en bytes y porcentaje,
+  motivos agrupados por causa, lista expandible de archivos afectados y botón
+  para abrir la carpeta de salida.
+- Cancelación real y cooperativa en escaneo, análisis, hashes, metadatos,
+  carátulas, marcas de agua, copias y conversión. El token se comprueba dentro
+  de los bucles largos y la conversión termina el proceso de FFmpeg.
+- Rendimiento: se elimina una invocación de `ffprobe` por archivo en la
+  conversión; la medición usa `lofty` y una única consulta de respaldo a
+  FFmpeg. Se mantienen la conversión en paralelo y la omisión de Opus que no
+  mejoran su bitrate.
+- Pruebas nuevas para conversión sin `ffprobe` en el `PATH` y para cancelación
+  inmediata o a mitad de archivo. Los avisos de licencia (`LICENSE`,
+  `FFMPEG-LICENSE.txt` y `THIRD-PARTY-NOTICES.md`) acompañan al repositorio, al
+  paquete portátil y al instalador.
+
 ## 0.3.0
 
 - CI separada por plataforma: Linux valida el núcleo y la CLI; Windows prepara

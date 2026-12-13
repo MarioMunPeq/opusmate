@@ -1,0 +1,54 @@
+name: Sugerencia
+description: Propón una mejora o una función nueva
+title: "[Sugerencia] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe el problema que quieres resolver y cómo encajaría la propuesta
+        en OpusMate. Las ideas concretas y breves son más fáciles de valorar.
+  - type: textarea
+    id: problem
+    attributes:
+      label: ¿Qué problema o necesidad tienes?
+      placeholder: "Al convertir una carpeta grande, echo de menos..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta
+      description: Explica el comportamiento que te gustaría ver.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternativas consideradas
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options:
+        - Convertir
+        - Comparar
+        - Biblioteca
+        - Marcas de agua
+        - Metadatos
+        - Carátulas
+        - Duplicados
+        - CLI
+        - Instalación o rendimiento
+        - Otra
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Comprobaciones
+      options:
+        - label: He buscado una sugerencia similar antes de abrir esta.
+          required: true

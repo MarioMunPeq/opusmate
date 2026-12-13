@@ -2,7 +2,7 @@
 
 ## Requisitos
 
-- Rust estable (1.85 o posterior).
+- Rust estable (1.88 o posterior).
 - Node.js 22 y npm.
 - FFmpeg en el `PATH` para conversiones y análisis que lo necesiten.
 

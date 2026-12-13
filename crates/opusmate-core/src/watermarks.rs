@@ -230,23 +230,23 @@ pub fn detect_watermarks_with_progress(
                 }
             }
         }
-        if include_filenames {
-            if let Some(pattern) = find_pattern(
+        if include_filenames
+            && let Some(pattern) = find_pattern(
                 &path.file_stem().unwrap_or_default().to_string_lossy(),
                 rules,
-            )? {
-                hits.push(WatermarkHit {
-                    path: path.clone(),
-                    field: "nombre de archivo".to_owned(),
-                    text: path
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                    reason: "patrón".to_owned(),
-                    pattern: Some(pattern),
-                });
-            }
+            )?
+        {
+            hits.push(WatermarkHit {
+                path: path.clone(),
+                field: "nombre de archivo".to_owned(),
+                text: path
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                reason: "patrón".to_owned(),
+                pattern: Some(pattern),
+            });
         }
         tags_by_path.insert(path.clone(), tags);
     }

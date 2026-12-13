@@ -3,8 +3,9 @@ import { execSync } from "node:child_process";
 import path from "node:path";
 
 const appRoot = path.resolve(import.meta.dirname, "..");
+const repoRoot = path.resolve(appRoot, "..", "..");
 const targetRoot = path.join(appRoot, "src-tauri", "target");
-const workspaceTarget = path.resolve(appRoot, "..", "..", "target");
+const workspaceTarget = path.join(repoRoot, "target");
 const releaseCandidates = [
   path.join(workspaceTarget, "release", "opusmate-app.exe"),
   path.join(targetRoot, "release", "opusmate-app.exe"),
@@ -46,10 +47,13 @@ try {
   await mkdir(staging, { recursive: true });
   await copyFile(releaseExe, path.join(staging, "opusmate-app.exe"));
   await copyFile(path.join(resources, "ffmpeg.exe"), path.join(staging, "ffmpeg.exe"));
-  await copyFile(
-    path.join(resources, "FFMPEG-LICENSE.txt"),
-    path.join(staging, "FFMPEG-LICENSE.txt"),
-  );
+  for (const name of ["FFMPEG-LICENSE.txt", "LICENSE", "THIRD-PARTY-NOTICES.md"]) {
+    const source = name === "FFMPEG-LICENSE.txt" ? path.join(resources, name) : path.join(repoRoot, name);
+    if (!(await exists(source))) {
+      throw new Error(`Falta ${name} para incluir en el paquete portátil.`);
+    }
+    await copyFile(source, path.join(staging, name));
+  }
   await writeFile(
     path.join(staging, "portable.flag"),
     "Activa el modo portátil de OpusMate: los datos se guardan en la carpeta data.\n",
@@ -68,6 +72,9 @@ try {
       "La configuración, la base de datos de la biblioteca y las copias de",
       "seguridad se guardan en la carpeta «data» junto al ejecutable.",
       "Puedes mover la carpeta completa a otro equipo sin perder tus datos.",
+      "",
+      "Licencias: LICENSE (MIT), FFMPEG-LICENSE.txt (FFmpeg LGPL) y",
+      "THIRD-PARTY-NOTICES.md (avisos de terceros).",
     ].join("\n"),
     "utf8",
   );

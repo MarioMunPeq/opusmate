@@ -252,15 +252,15 @@ fn flush_track(track: &mut Option<CueTrack>, tracks: &mut Vec<CueTrack>) {
 
 fn cue_quoted_value(value: &str) -> String {
     let value = value.trim();
-    if let Some(rest) = value.strip_prefix('"') {
-        if let Some((quoted, _)) = rest.split_once('"') {
-            return quoted.trim().to_owned();
-        }
+    if let Some(rest) = value.strip_prefix('"')
+        && let Some((quoted, _)) = rest.split_once('"')
+    {
+        return quoted.trim().to_owned();
     }
-    if let Some(rest) = value.strip_prefix('\'') {
-        if let Some((quoted, _)) = rest.split_once('\'') {
-            return quoted.trim().to_owned();
-        }
+    if let Some(rest) = value.strip_prefix('\'')
+        && let Some((quoted, _)) = rest.split_once('\'')
+    {
+        return quoted.trim().to_owned();
     }
     value
         .split_whitespace()
@@ -541,15 +541,15 @@ pub fn split_cue(options: &CueSplitOptions) -> Result<Vec<CueSplitResult>> {
                 .get(&source)
                 .map(|temporary| temporary.path().to_path_buf())
         };
-        if let Some(cover_path) = cover_path {
-            if let Err(error) = embed_cover(&temporary, &cover_path, false) {
-                result.status = CueSplitStatus::Failed;
-                result.error = Some(format!(
-                    "La pista se cortó, pero no se pudo insertar la carátula: {error}"
-                ));
-                results.push(result);
-                continue;
-            }
+        if let Some(cover_path) = cover_path
+            && let Err(error) = embed_cover(&temporary, &cover_path, false)
+        {
+            result.status = CueSplitStatus::Failed;
+            result.error = Some(format!(
+                "La pista se cortó, pero no se pudo insertar la carátula: {error}"
+            ));
+            results.push(result);
+            continue;
         }
         std::fs::hard_link(&temporary, &destination).map_err(|error| {
             CoreError::InvalidInput(format!(

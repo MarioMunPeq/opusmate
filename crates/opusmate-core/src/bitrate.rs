@@ -57,15 +57,15 @@ pub fn plan_bitrate(
     };
 
     let mut warning_es = None;
-    if !output_is_lossless && !source_is_lossless {
-        if let Some(source) = source_kbps {
-            if bitrate_kbps > source {
-                warning_es = Some(format!(
-                    "El original es de {source} kbps; se limita la salida para no superar su bitrate."
-                ));
-                bitrate_kbps = source;
-            }
-        }
+    if !output_is_lossless
+        && !source_is_lossless
+        && let Some(source) = source_kbps
+        && bitrate_kbps > source
+    {
+        warning_es = Some(format!(
+            "El original es de {source} kbps; se limita la salida para no superar su bitrate."
+        ));
+        bitrate_kbps = source;
     }
 
     Ok(BitratePlan {

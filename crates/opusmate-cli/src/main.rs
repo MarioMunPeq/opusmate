@@ -601,10 +601,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     result.source.display(),
                     result.destination.display()
                 );
-                if result.status == opusmate_core::convert::ConversionStatus::Converted {
-                    if let Some(database) = database.as_deref() {
-                        mark_conversion(database, &result.source, &result.destination)?;
-                    }
+                if result.status == opusmate_core::convert::ConversionStatus::Converted
+                    && let Some(database) = database.as_deref()
+                {
+                    mark_conversion(database, &result.source, &result.destination)?;
                 }
                 if let Some(bitrate) = result.bitrate_kbps {
                     println!("Velocidad de bits: {bitrate} kbps");

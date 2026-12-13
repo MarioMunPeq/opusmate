@@ -1,0 +1,75 @@
+name: Informe de error
+description: Algo no funciona o se comporta de forma inesperada
+title: "[Error] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gracias por ayudar a mejorar OpusMate. Antes de enviar el informe,
+        comprueba que usas la última versión y busca si el problema ya existe.
+  - type: input
+    id: version
+    attributes:
+      label: Versión de OpusMate
+      description: Aparece en Ajustes o en el nombre del archivo descargado.
+      placeholder: "0.5.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Modo de instalación
+      options:
+        - Portátil (zip)
+        - Instalador NSIS
+        - Compilado desde el código
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Versión de Windows
+      placeholder: "Windows 11 23H2"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Pasos para reproducirlo
+      description: Indica qué archivo o carpeta usaste y qué opciones elegiste.
+      placeholder: |
+        1. Abrir Convertir
+        2. Seleccionar ...
+        3. Pulsar ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Resultado esperado
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Resultado real
+      description: Incluye el mensaje de error completo si lo hay.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Registros o capturas
+      description: Puedes arrastrar capturas o pegar el contenido de los registros.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Comprobaciones
+      options:
+        - label: He probado la última versión publicada.
+          required: true
+        - label: He buscado un informe similar antes de abrir este.
+          required: true
