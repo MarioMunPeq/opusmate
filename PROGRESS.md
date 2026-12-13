@@ -1,6 +1,6 @@
 # Progreso de OpusMate
 
-Actualizado: 2026-12-10
+Actualizado: 2026-12-12
 
 ## Alcance y decisiones
 
@@ -99,6 +99,54 @@ de reglas.
   `ffmpeg.exe -version` y que OpusMate abre y permanece activo. Después se
   detuvo el proceso y se desinstaló la copia de prueba.
 
+## Correcciones 2026-12-12
+
+Validación realizada con una copia temporal de los 13 MP3 reales de
+`D:\Descargas\a convertir` (los originales no se modificaron) y sin commits ni
+`git add`.
+
+| Hallazgo | Corrección aplicada | Estado |
+|---|---|---|
+| `\b` antes de `spotdown` no detectaba `_spotdown.org` | Patrones de detección reescritos para aceptar `_`, `.` y dominios conocidos; se añadieron `spotdown.com`, `ytmp3`, `mp3juice`, `yt1s`, etc. | Corregido |
+| La limpieza dejaba sufijos de descarga como `(1)` o `(2)` | `clean_text` retira el sufijo numérico cuando hubo una marca y las reglas de limpieza cubren `(n)` | Corregido |
+| Álbum y género repetidos se marcaban como marca de agua | Solo se marcan campos libres mediante una lista de permitidos; artista, álbum, título, género, año y pista nunca se marcan por repetición, aunque un TOML los incluya | Corregido |
+| La vista previa mostraba «Después» vacío en nombres y no aplicaba el destino limpio | Se calcula un destino seguro por archivo, se envía como `target`, se muestra Antes/Después con el nombre limpio y Aplicar usa ese destino | Corregido |
+| Dos nombres reales limpiaban al mismo nombre (`A Horse With No Name`) | Se reserva el nombre y se añade un sufijo seguro `(2)` con aviso en el resumen de la vista previa | Corregido |
+| La conversión dependía de `ffprobe` y fallaba con textos de `--source-kbps` | Se lee bitrate/duración con lofty, se completa con `ffmpeg -i`, se estima por tamaño/duración y, si no hay datos, se convierte con la calidad pedida mostrando un aviso | Corregido |
+| La UI de Convert no exponía normalización, limpieza, carátulas ni plantilla | Se añadió «Opciones» con R128/LUFS, limpieza de nombre y etiquetas, carátulas y plantilla `{artist} - {title}` | Corregido |
+| La carpeta de salida tenía dos controles contradictorios | Selector exclusivo «Junto al origen en /opus» u «Otra carpeta», con ruta final resuelta a la vista | Corregido |
+| Los errores repetían el motivo completo por archivo | Se agrupan por causa idéntica; los grupos múltiples se expanden mostrando `13 archivos: causa` | Corregido |
+| No se veían ahorro ni carpeta de salida al terminar | Se muestra antes/después en MB, ahorro y porcentaje, y el botón «Abrir carpeta de salida» | Corregido |
+| `URL` y otros campos ID3 no estaban expuestos | Se añadieron `url`, `copyright_url` y `publisher_url` a la lectura/escritura y a los campos libres de repetición; se leen también los valores guardados como localizador (`ItemValue::Locator`) | Corregido |
+| La resolución de FFmpeg era ambigua y una ruta antigua podía tapar el binario incluido | Un único orden: junto al `.exe` (portátil), recurso del instalador, ruta configurada y PATH | Corregido |
+| El aviso de bitrate no aportaba contexto del original | Se muestran códec y canales detectados (lofty/`ffmpeg -i`) y la duración estimada, sin mencionar herramientas ni flags | Corregido |
+
+Flujo real verificado sobre la copia de los 13 archivos:
+
+1. `watermarks scan --filenames` detectó los 13 nombres; el álbum
+   `Sinners (Original Motion Picture Soundtrack)` repetido en 4 archivos no se
+   marcó.
+2. La limpieza renombró a `Flames of Fortune.mp3`,
+   `A Horse With No Name.mp3` y `A Horse with No Name (2).mp3`, sin dejar
+   `_spotdown.org` en ningún nombre.
+3. `convert-folder` generó 13 Opus correctamente y sin `ffprobe` en el flujo;
+   una prueba de integración aísla el PATH con solo FFmpeg y convierte los 13
+   archivos sin que exista `ffprobe`.
+4. `compare` informó de 6.180.569 bytes → 3.801.029 bytes y 38,50 % de ahorro.
+5. `metadata incomplete` no encontró campos obligatorios vacíos en la salida.
+
+Pendiente:
+
+- Revisión visual del panel Convert en la app de escritorio
+  (`npm run tauri dev`) para confirmar espaciado y estados vacíos; la lógica y
+  el build de producción están verificados.
+- `encoder`, `grouping` y `lyrics` no se marcan por repetición en la
+  configuración predeterminada para evitar ruido (por ejemplo, el mismo encoder
+  de FFmpeg en toda la salida). Siguen permitidos si un TOML los activa.
+- Añadir una prueba de integración Tauri que recorra `convert_queue` completo con
+  el evento de progreso y la agrupación de errores; los destinos, colisiones y
+  plantillas ya están cubiertos por pruebas unitarias.
+
 ## Rendimiento local orientativo
 
 | Operación | Resultado |
@@ -114,10 +162,13 @@ domina el tiempo de conversión.
 
 ## Última validación
 
-- `cargo test --workspace`: 81 core + 5 CLI + 4 app, todo correcto.
+- `cargo test --workspace`: 87 core + 3 integración de cancelación + 1 de
+  conversión sin `ffprobe` + 5 CLI + 7 app, todo correcto.
 - `cargo clippy --workspace --all-targets -- -D warnings`: correcto.
 - `cargo fmt --all -- --check`: correcto.
 - `npm run lint` y `npm run build`: correctos.
+- Flujo de marcas de agua, conversión, comparación y metadatos verificado con una
+  copia temporal de los 13 MP3 reales, sin ffprobe en la ruta de conversión.
 - `cargo check -p opusmate-app` funciona sin los recursos de FFmpeg: `build.rs`
   crea marcadores y `prepare:ffmpeg` los reemplaza antes de empaquetar.
 - `npm run prepare:ffmpeg`: binario y aviso LGPL preparados; FFmpeg n8.1.4.

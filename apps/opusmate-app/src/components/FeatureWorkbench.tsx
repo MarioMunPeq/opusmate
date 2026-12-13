@@ -361,12 +361,12 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
                         </div>
                       </td>
                       <td>{row.field || "—"}</td>
-                      <td title={row.before}>{row.field === "nombre" && row.before
+                      <td title={row.before}>{isFilenameField(row.field) && row.before
                         ? <DiffPart value={row.before} other={row.after} side="before" />
                         : row.before || "—"}</td>
-                      <td title={row.after || row.detail}>{row.field === "nombre" && row.after
+                      <td title={row.after || row.detail}>{isFilenameField(row.field) && row.after
                         ? <DiffPart value={row.after} other={row.before} side="after" />
-                        : row.after || "—"}{row.detail ? <small>{row.detail}</small> : null}</td>
+                        : row.after || (row.detail.startsWith("Se eliminará") ? "Se eliminará" : "—")}{row.detail ? <small>{row.detail}</small> : null}</td>
                       {showLocation ? <td className="location-cell" title={row.path}>{parentDir(row.path) || "—"}</td> : null}
                     </tr>
                   ))}
@@ -659,6 +659,10 @@ function formatClock(seconds: number): string {
   const minutes = Math.floor(total / 60);
   const rest = total % 60;
   return `${minutes}:${String(rest).padStart(2, "0")}`;
+}
+
+function isFilenameField(field: string): boolean {
+  return field === "nombre" || field === "nombre de archivo";
 }
 
 function baseName(path: string): string {

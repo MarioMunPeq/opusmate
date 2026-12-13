@@ -10,40 +10,53 @@ use crate::progress::{NoProgress, ProgressSink};
 use crate::{CoreError, Result};
 
 const DEFAULT_PATTERNS: &[&str] = &[
-    r"https?://\S+",
+    r"https?://\S*",
     r"\bwww\.\S+",
-    r"\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|me|co|xyz|info|biz|tv|fm|to|cc|link|site|online|app|dev|ru|es|mx|ar|cl|pe|us|uk|de|fr|it|nl|pl|br|pt)\b(?:/\S*)?",
+    // Los nombres descargados suelen unir la marca con «_» o un punto. `\b`
+    // no basta porque «_» también es un carácter de palabra.
+    r"(?i)(?:^|[^a-z0-9])(?:[a-z0-9-]+\.)+(?:com|net|org|io|me|co|xyz|info|biz|tv|fm|to|cc|link|site|online|app|dev|ru|es|mx|ar|cl|pe|us|uk|de|fr|it|nl|pl|br|pt)\b(?:/\S*)?",
+    r"(?i)(?:spotdown(?:loader)?|y2mate|ytmp3|mp3juice|ssyoutube|savefrom|convert2mp3|onlinevideoconverter|yt1s|9convert|320ytmp3|flvto|onlymp3|mp3download|youtube-mp3|yt5s)(?:\.[a-z0-9-]+)*",
     r"\bdownloaded\s+(?:from|at|via|by)\b[^.;\n]*",
     r"\bripped\s+by\b[^.;\n]*",
     r"\bfree\s+download\b[^.;\n]*",
     r"\b(?:mp3|music)\s+download\b[^.;\n]*",
     r"\b(?:converted|encoded)\s+(?:by|with|using)\b[^.;\n]*",
-    r"\b(?:spotdown|spotdownloader|y2mate|ytmp3|mp3juice|ssyoutube|savefrom|convert2mp3|onlinevideoconverter|yt1s|9convert|320ytmp3|flvto|onlymp3|mp3download|youtube-mp3|yt5s)\b[^\s]*",
     r"\bsuscr[ií]bete\b[^.;\n]*",
 ];
+// Solo campos libres: nunca artista, álbum, título, género, año ni pista.
+// Un álbum repetido es legítimo y no debe marcarse como marca de agua.
+// `encoder`, `grouping` y `lyrics` siguen permitidos si un TOML los activa,
+// pero no se incluyen por defecto para no marcar valores técnicos o letras
+// compartidas legítimamente.
 const DEFAULT_FREQUENCY_FIELDS: &[&str] = &[
     "comment",
+    "comments",
     "description",
-    "album",
-    "genre",
     "copyright",
-    "grouping",
     "website",
+    "url",
+    "copyright_url",
+    "publisher_url",
 ];
 const DEFAULT_CLEANUP_PATTERNS: &[&str] = &[
-    r"https?://\S*spotdown\S*",
-    r"\[?\s*spotdownloader\.com\s*\]?",
-    r"_?spotdown\.org",
-    r"\[?\s*y2mate[^\]\s]*\]?",
+    r"(?i)https?://\S*spotdown\S*(?:\s*\(\d+\))?",
+    r"(?i)\[?\s*spotdownloader\.com\s*\]?(?:\s*\(\d+\))?",
+    r"(?i)_?spotdown\.(?:org|com)(?:\s*\(\d+\))?",
+    r"(?i)\[?\s*y2mate[^\]\s]*(?:\s*\(\d+\))?",
+    r"(?i)[\s._\-\[\(]*(?:spotdown(?:loader)?|y2mate|ytmp3|mp3juice|ssyoutube|savefrom|convert2mp3|onlinevideoconverter|yt1s|9convert|320ytmp3|flvto|onlymp3|mp3download|youtube-mp3|yt5s)(?:\.[a-z0-9-]+)*(?:/[^\s]*)?\s*(?:\(\d+\))?",
 ];
 const DEFAULT_CLEANUP_FIELDS: &[&str] = &[
     "comment",
     "comments",
     "description",
+    "copyright",
     "url",
+    "copyright_url",
+    "publisher_url",
     "website",
     "www",
     "purl",
+    "encoder",
 ];
 const DEFAULT_CLEANUP_TRIM_CHARS: &str = " \t\r\n.-_–—|/\\";
 
@@ -210,7 +223,7 @@ pub fn detect_watermarks_with_progress(
                         pattern: Some(pattern),
                     });
                 }
-                if rules.frequency_fields.iter().any(|name| name == field) {
+                if is_frequency_field(field, rules) {
                     *counts
                         .entry((field.clone(), normalize_for_count(value)))
                         .or_default() += 1;
@@ -243,7 +256,7 @@ pub fn detect_watermarks_with_progress(
             return Err(CoreError::Cancelled);
         }
         for (field, values) in tags {
-            if !rules.frequency_fields.iter().any(|name| name == &field) {
+            if !is_frequency_field(&field, rules) {
                 continue;
             }
             for value in values {
@@ -283,19 +296,60 @@ pub fn detect_watermarks_with_progress(
 pub fn clean_text(value: &str, rules: &WatermarkRules) -> Result<String> {
     rules.validate()?;
     let mut cleaned = value.to_owned();
-    for pattern in rules.patterns.iter().chain(rules.cleanup_patterns.iter()) {
+    let mut had_watermark = false;
+    // Primero las reglas específicas para poder retirar también el sufijo de
+    // descarga («(1)», «(2)»…) que suele acompañar al dominio. Después, los
+    // patrones generales eliminan URLs y restos.
+    for pattern in rules.cleanup_patterns.iter().chain(rules.patterns.iter()) {
         let regex = RegexBuilder::new(pattern)
             .case_insensitive(true)
             .build()
             .map_err(|error| CoreError::InvalidInput(error.to_string()))?;
-        cleaned = regex.replace_all(&cleaned, "").into_owned();
+        if regex.is_match(&cleaned) {
+            had_watermark = true;
+            cleaned = regex.replace_all(&cleaned, "").into_owned();
+        }
     }
     cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let empty_pairs = Regex::new(r"[\(\[\{]\s*[\)\]\}]").expect("static regex compiles");
     cleaned = empty_pairs.replace_all(&cleaned, "").into_owned();
+    // Si hubo una marca, el «(1)» final era parte del nombre descargado.
+    if had_watermark {
+        let download_suffix = Regex::new(r"(?i)\s*\(\d+\)\s*$").expect("static regex compiles");
+        cleaned = download_suffix.replace_all(&cleaned, "").into_owned();
+    }
     Ok(cleaned
         .trim_matches(|character| rules.cleanup_trim_chars.contains(character))
         .to_owned())
+}
+
+/// Campos libres donde sí tiene sentido buscar textos idénticos repetidos.
+/// Los campos identificativos (artista, álbum, título, género, año o pista)
+/// quedan excluidos aunque un TOML antiguo los incluya.
+pub fn is_frequency_field(field: &str, rules: &WatermarkRules) -> bool {
+    const FREE_FIELDS: &[&str] = &[
+        "comment",
+        "comments",
+        "description",
+        "copyright",
+        "grouping",
+        "website",
+        "url",
+        "www",
+        "purl",
+        "copyright_url",
+        "publisher_url",
+        "encoder",
+        "encodedby",
+        "lyrics",
+    ];
+    FREE_FIELDS
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(field))
+        && rules
+            .frequency_fields
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(field))
 }
 
 pub fn apply_watermarks(
@@ -434,6 +488,217 @@ fn normalize_for_count(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metatags::first_value;
+
+    fn make_mp3(path: &Path) {
+        let frame_size = 417;
+        let mut bytes = Vec::new();
+        for _ in 0..4 {
+            bytes.extend_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+            bytes.extend(std::iter::repeat_n(0, frame_size - 4));
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    const REAL_DOWNLOAD_NAMES: &[(&str, &str)] = &[
+        (
+            "A Horse With No Name_spotdown.org (1)",
+            "A Horse With No Name",
+        ),
+        ("A Horse with No Name_spotdown.org", "A Horse with No Name"),
+        ("Eventually_spotdown.org", "Eventually"),
+        ("Flames of Fortune_spotdown.org", "Flames of Fortune"),
+        ("Hold Me Now_spotdown.org", "Hold Me Now"),
+        (
+            "I Lied to You (Radio Edit)_spotdown.org",
+            "I Lied to You (Radio Edit)",
+        ),
+        ("Lost In Yesterday_spotdown.org", "Lost In Yesterday"),
+        (
+            "New Person, Same Old Mistakes_spotdown.org",
+            "New Person, Same Old Mistakes",
+        ),
+        ("Piece Of Heaven_spotdown.org", "Piece Of Heaven"),
+        ("Rocky Road to Dublin_spotdown.org", "Rocky Road to Dublin"),
+        ("Sixteen Tons_spotdown.org", "Sixteen Tons"),
+        (
+            "The Course Of True Love_spotdown.org",
+            "The Course Of True Love",
+        ),
+        (
+            "Troubled Waters _ Homesick_spotdown.org",
+            "Troubled Waters _ Homesick",
+        ),
+    ];
+
+    #[test]
+    fn cleans_the_thirteen_real_download_names() {
+        let rules = WatermarkRules::default();
+        for (original, expected) in REAL_DOWNLOAD_NAMES {
+            assert_eq!(
+                clean_text(original, &rules).unwrap(),
+                *expected,
+                "{original}"
+            );
+        }
+    }
+
+    #[test]
+    fn cleans_other_known_sites_and_download_suffixes() {
+        let rules = WatermarkRules::default();
+        for (original, expected) in [
+            ("Tema_spotdown.com", "Tema"),
+            ("Tema_spotdown.org (2)", "Tema"),
+            ("Tema spotdown.org (1)", "Tema"),
+            ("Tema_y2mate.com (3)", "Tema"),
+            ("Tema_y2mate", "Tema"),
+            ("Tema - ytmp3.cc", "Tema"),
+            ("Tema_https://spotdown.org/audio", "Tema"),
+        ] {
+            assert_eq!(
+                clean_text(original, &rules).unwrap(),
+                expected,
+                "{original}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_all_thirteen_filenames_but_not_a_repeated_album() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        for (index, (name, _)) in REAL_DOWNLOAD_NAMES.iter().enumerate() {
+            let path = temp.path().join(format!("{name}.mp3"));
+            make_mp3(&path);
+            let album = if index < 4 {
+                "Sinners (Original Motion Picture Soundtrack)"
+            } else {
+                "Otro álbum"
+            };
+            write_tags(
+                &path,
+                &TagUpdates::from([
+                    (
+                        "title".to_owned(),
+                        Some(name.split('_').next().unwrap().to_owned()),
+                    ),
+                    ("album".to_owned(), Some(album.to_owned())),
+                    (
+                        "comment".to_owned(),
+                        Some("Descargado de spotdown.org".to_owned()),
+                    ),
+                ]),
+                false,
+            )
+            .unwrap();
+            paths.push(path);
+        }
+
+        let rules = WatermarkRules::default();
+        let hits = detect_watermarks(&paths, &rules, true).unwrap();
+        let filename_hits = hits
+            .iter()
+            .filter(|hit| hit.field == "nombre de archivo")
+            .collect::<Vec<_>>();
+        assert_eq!(filename_hits.len(), REAL_DOWNLOAD_NAMES.len());
+        assert!(
+            hits.iter()
+                .all(|hit| !(hit.field == "album" && hit.reason.starts_with("repetido"))),
+            "un álbum repetido no debe marcarse: {hits:?}"
+        );
+        let comment_hits = hits
+            .iter()
+            .filter(|hit| hit.field == "comment" && hit.reason.starts_with("repetido"))
+            .count();
+        assert_eq!(comment_hits, REAL_DOWNLOAD_NAMES.len());
+    }
+
+    #[test]
+    fn protected_identity_fields_are_never_flagged_as_repeated() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        for index in 0..3 {
+            let path = temp.path().join(format!("tema-{index}.mp3"));
+            make_mp3(&path);
+            write_tags(
+                &path,
+                &TagUpdates::from([
+                    (
+                        "album".to_owned(),
+                        Some("Sinners (Original Motion Picture Soundtrack)".to_owned()),
+                    ),
+                    ("title".to_owned(), Some("Tema compartido".to_owned())),
+                    ("genre".to_owned(), Some("Soundtrack".to_owned())),
+                    (
+                        "comment".to_owned(),
+                        Some("Descargado de spotdown.org".to_owned()),
+                    ),
+                ]),
+                false,
+            )
+            .unwrap();
+            paths.push(path);
+        }
+        let rules = WatermarkRules {
+            frequency_fields: vec![
+                "album".to_owned(),
+                "title".to_owned(),
+                "genre".to_owned(),
+                "comment".to_owned(),
+            ],
+            min_repeats: 3,
+            ..WatermarkRules::default()
+        };
+        let hits = detect_watermarks(&paths, &rules, false).unwrap();
+        assert!(
+            hits.iter()
+                .all(|hit| !matches!(hit.field.as_str(), "album" | "title" | "genre")),
+            "los campos identificativos no deben marcarse por repetición: {hits:?}"
+        );
+        assert_eq!(
+            hits.iter()
+                .filter(|hit| hit.field == "comment" && hit.reason.starts_with("repetido"))
+                .count(),
+            3
+        );
+    }
+
+    #[test]
+    fn clears_free_tag_fields_that_only_contain_a_watermark() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("tema.mp3");
+        make_mp3(&path);
+        write_tags(
+            &path,
+            &TagUpdates::from([
+                ("artist".to_owned(), Some("Artista".to_owned())),
+                (
+                    "comment".to_owned(),
+                    Some("https://spotdown.org/audio".to_owned()),
+                ),
+                (
+                    "url".to_owned(),
+                    Some("https://spotdown.org/audio".to_owned()),
+                ),
+                ("encoder".to_owned(), Some("spotdown.org".to_owned())),
+            ]),
+            false,
+        )
+        .unwrap();
+        let results = apply_watermarks(
+            std::slice::from_ref(&path),
+            &WatermarkRules::default(),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        let tags = read_tags(&path).unwrap();
+        assert!(!tags.contains_key("comment"));
+        assert!(!tags.contains_key("url"));
+        assert!(!tags.contains_key("encoder"));
+        assert_eq!(first_value(&tags, "artist"), "Artista");
+    }
 
     #[test]
     fn cleans_known_watermark_text_and_preserves_whitelisted_values() {
@@ -472,7 +737,7 @@ mod tests {
             rules
                 .patterns
                 .iter()
-                .any(|pattern| pattern.contains("spotdownloader"))
+                .any(|pattern| pattern.contains("spotdown"))
         );
         assert!(rules.min_repeats >= 2);
         assert!(
@@ -484,6 +749,15 @@ mod tests {
         assert_eq!(
             clean_text("Tema https://spotdownloader.com/audio", &rules).unwrap(),
             "Tema"
+        );
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("Flames of Fortune_spotdown.org (1).mp3");
+        make_mp3(&source);
+        let hits = detect_watermarks(&[source], &rules, true).unwrap();
+        assert!(
+            hits.iter()
+                .any(|hit| hit.field == "nombre de archivo" && hit.reason == "patrón"),
+            "el TOML de ejemplo debe detectar _spotdown.org: {hits:?}"
         );
     }
 }

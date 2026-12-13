@@ -248,15 +248,22 @@ fn apply_tag_changes(
         ensure_not_cancelled(progress)?;
         progress.update(done, total, &source);
         done += 1;
-        let cleaned_name = sanitize_filename(&change.after);
-        if cleaned_name.is_empty() {
+        let destination = if let Some(target) = &change.target {
+            PathBuf::from(target)
+        } else {
+            let cleaned_name = sanitize_filename(&change.after);
+            if cleaned_name.is_empty() {
+                continue;
+            }
+            let filename = match source.extension().and_then(|extension| extension.to_str()) {
+                Some(extension) => format!("{cleaned_name}.{extension}"),
+                None => cleaned_name,
+            };
+            source.with_file_name(filename)
+        };
+        if source == destination {
             continue;
         }
-        let filename = match source.extension().and_then(|extension| extension.to_str()) {
-            Some(extension) => format!("{cleaned_name}.{extension}"),
-            None => cleaned_name,
-        };
-        let destination = source.with_file_name(filename);
         rename_without_overwrite(&source, &destination)?;
         undo.created.push(destination.clone());
         renamed.push(destination);
@@ -724,32 +731,126 @@ fn analyze_watermarks(
     let include_filenames = option_bool(options, "includeFilenames", true);
     progress.stage("Leyendo etiquetas…");
     let hits = detect_watermarks_with_progress(paths, &rules, include_filenames, progress)?;
-    let rows = hits
-        .into_iter()
-        .enumerate()
-        .map(|(index, hit)| -> Result<ToolChange> {
-            let after = if hit.reason.starts_with("repetido") {
+    let mut used = std::collections::HashSet::new();
+    let mut rows = Vec::with_capacity(hits.len());
+    let mut renamed = 0;
+    let mut suffixed = 0;
+    for (index, hit) in hits.into_iter().enumerate() {
+        if hit.field == "nombre de archivo" {
+            let before = hit
+                .path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let cleaned = clean_text(&hit.text, &rules)?;
+            let (destination, collision) = planned_filename(&hit.path, &cleaned, &mut used);
+            let after = destination
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            if after != before {
+                renamed += 1;
+                if collision {
+                    suffixed += 1;
+                }
+            }
+            let detail = if collision {
+                "Ya existe ese nombre: se añadirá un sufijo seguro para no sobrescribir."
+            } else {
+                "Se renombrará el archivo con el nombre limpio."
+            };
+            let mut row = change(
+                &index.to_string(),
+                &hit.path,
+                &hit.field,
+                &before,
+                &after,
+                detail,
+                true,
+            );
+            row.target = Some(opusmate_core::paths::to_display(&destination));
+            rows.push(row);
+        } else {
+            let repeated = hit.reason.starts_with("repetido");
+            let after = if repeated {
                 String::new()
             } else {
                 clean_text(&hit.text, &rules)?
             };
-            Ok(change(
+            let detail = if repeated {
+                "Se eliminará el texto repetido en este campo libre."
+            } else {
+                hit.reason.as_str()
+            };
+            rows.push(change(
                 &index.to_string(),
                 &hit.path,
                 &hit.field,
                 &hit.text,
                 &after,
-                &hit.reason,
+                detail,
                 true,
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
+            ));
+        }
+    }
+    let summary = if suffixed > 0 {
+        format!(
+            "{} marca(s) detectada(s); {renamed} nombre(s) se limpiarán y {suffixed} recibirán un sufijo para evitar colisiones.",
+            rows.len()
+        )
+    } else {
+        format!(
+            "{} marca(s) detectada(s); {renamed} nombre(s) de archivo se limpiarán.",
+            rows.len()
+        )
+    };
     Ok(ToolAnalysis {
         operation: "watermarks".to_owned(),
-        summary: format!("{} posible(s) marca(s) detectada(s).", rows.len()),
+        summary,
         rows,
         detail: Value::Null,
     })
+}
+
+/// Calcula un destino de renombrado sin sobrescribir ni repetir nombres ya
+/// reservados en la misma vista previa. Devuelve si fue necesario añadir sufijo.
+fn planned_filename(
+    source: &Path,
+    cleaned_stem: &str,
+    used: &mut std::collections::HashSet<String>,
+) -> (PathBuf, bool) {
+    let extension = source
+        .extension()
+        .map(|extension| extension.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let base = sanitize_filename(cleaned_stem);
+    let base = if base.is_empty() {
+        source
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        base
+    };
+    let mut suffix = 2;
+    let mut candidate = base.clone();
+    loop {
+        let filename = if extension.is_empty() {
+            candidate.clone()
+        } else {
+            format!("{candidate}.{extension}")
+        };
+        let destination = source.with_file_name(&filename);
+        let key = destination.to_string_lossy().to_lowercase();
+        if !destination.exists() && used.insert(key) {
+            return (destination, suffix > 2);
+        }
+        candidate = format!("{base} ({suffix})");
+        suffix += 1;
+    }
 }
 
 fn analyze_metadata_normalize(
@@ -1622,6 +1723,108 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn make_mp3(path: &Path) {
+        let frame_size = 417;
+        let mut bytes = Vec::new();
+        for _ in 0..4 {
+            bytes.extend_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+            bytes.extend(std::iter::repeat_n(0, frame_size - 4));
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn watermark_preview_and_apply_rename_real_download_names() {
+        const NAMES: &[&str] = &[
+            "A Horse With No Name_spotdown.org (1).mp3",
+            "A Horse with No Name_spotdown.org.mp3",
+            "Eventually_spotdown.org.mp3",
+            "Flames of Fortune_spotdown.org.mp3",
+            "Hold Me Now_spotdown.org.mp3",
+            "I Lied to You (Radio Edit)_spotdown.org.mp3",
+            "Lost In Yesterday_spotdown.org.mp3",
+            "New Person, Same Old Mistakes_spotdown.org.mp3",
+            "Piece Of Heaven_spotdown.org.mp3",
+            "Rocky Road to Dublin_spotdown.org.mp3",
+            "Sixteen Tons_spotdown.org.mp3",
+            "The Course Of True Love_spotdown.org.mp3",
+            "Troubled Waters _ Homesick_spotdown.org.mp3",
+        ];
+        let directory = TestDirectory::new();
+        let mut paths = Vec::new();
+        for name in NAMES {
+            let path = directory.path().join(name);
+            make_mp3(&path);
+            paths.push(path);
+        }
+        let no_progress = opusmate_core::progress::NoProgress;
+        let analysis = analyze_with_progress(
+            "watermarks",
+            &paths,
+            &json!({ "includeFilenames": true }),
+            &no_progress,
+        )
+        .unwrap();
+        let filename_rows = analysis
+            .rows
+            .iter()
+            .filter(|row| row.field == "nombre de archivo")
+            .collect::<Vec<_>>();
+        assert_eq!(filename_rows.len(), NAMES.len());
+        assert!(
+            analysis
+                .rows
+                .iter()
+                .all(|row| !(row.field == "album" && row.detail.starts_with("repetido")))
+        );
+        assert!(
+            filename_rows
+                .iter()
+                .all(|row| !row.after.is_empty() && !row.before.is_empty())
+        );
+        assert!(
+            filename_rows
+                .iter()
+                .any(|row| row.after == "Flames of Fortune.mp3")
+        );
+        assert!(
+            filename_rows
+                .iter()
+                .any(|row| row.after == "A Horse With No Name.mp3")
+        );
+        // Los dos nombres que limpian a la misma base reciben sufijo seguro.
+        assert!(
+            filename_rows
+                .iter()
+                .any(|row| row.after.contains("(2).mp3"))
+        );
+
+        let (result, undo_record) = apply_with_progress(
+            "watermarks",
+            &analysis.rows,
+            &json!({ "backupDirectory": directory.path().join("backups") }),
+            &no_progress,
+        )
+        .unwrap_or_else(|failure| panic!("{}", failure.message));
+        assert_eq!(result["renamedFiles"], NAMES.len());
+        for path in &paths {
+            assert!(
+                !path.exists(),
+                "el nombre con marca no debe quedar: {}",
+                path.display()
+            );
+        }
+        assert!(directory.path().join("Flames of Fortune.mp3").exists());
+        assert!(directory.path().join("A Horse With No Name.mp3").exists());
+        assert!(
+            directory
+                .path()
+                .join("A Horse with No Name (2).mp3")
+                .exists()
+        );
+        undo(&undo_record).unwrap();
     }
 
     #[test]

@@ -313,6 +313,29 @@ input[type="checkbox"], input[type="radio"] {
   line-height: 1.4;
 }
 .convert-hint { margin: 0 0 14px; padding: 9px 11px; border: 1px solid #35415a; border-radius: 8px; color: #b8c7e2; background: #1b212c; font-size: 10px; line-height: 1.5; }
+.convert-fields .output-mode, .convert-fields .output-preview { grid-column: 1 / -1; }
+.output-preview { margin: -4px 0 0; padding: 8px 10px; border: 1px dashed #3b424e; border-radius: 8px; overflow: hidden; color: #9ba3b0; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.output-preview code { color: var(--accent); }
+.convert-options { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 10px 18px; margin: 2px 0 0; padding: 12px 14px; border: 1px solid #333944; border-radius: 10px; }
+.convert-options legend { padding: 0 6px; color: #a6abb5; font-size: 10px; font-weight: 600; }
+.convert-options .field-check { grid-column: auto; }
+.convert-options .option-inline { display: flex; align-items: center; gap: 8px; }
+.convert-options .option-inline input { width: 88px; }
+.convert-options .option-template { display: grid; grid-column: 1 / -1; gap: 8px; }
+.convert-savings { color: #cfe6a0; }
+.conversion-groups { display: grid; gap: 6px; max-height: 260px; overflow: auto; margin-top: 10px; }
+.conversion-group { border-top: 1px solid #2b3126; padding-top: 6px; color: #a9b0a0; font-size: 10px; }
+.conversion-group summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; }
+.conversion-group summary::-webkit-details-marker { display: none; }
+.conversion-group summary::before { content: "▸"; color: var(--muted); }
+.conversion-group[open] summary::before { content: "▾"; }
+.conversion-group ul { display: grid; gap: 4px; margin: 7px 0 0 18px; padding: 0; color: #c6ccc0; }
+.conversion-group li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversion-group.single { display: grid; grid-template-columns: minmax(140px, 34%) 1fr; gap: 10px; }
+html[data-theme="light"] .output-preview { border-color: #d2d8e2; color: #5b6472; }
+html[data-theme="light"] .convert-options { border-color: #dce0e7; }
+html[data-theme="light"] .conversion-group { border-color: #e3e7ed; }
+html[data-theme="light"] .conversion-savings { color: #4f6b22; }
 .conversion-report { margin-top: 14px; padding: 12px 14px; border: 1px solid #3a4330; border-radius: 9px; background: #1a1f15; font-size: 10px; }
 .conversion-report.has-errors { border-color: #643f3b; background: #251c1a; }
 .conversion-report.is-info { border-color: #3c4656; background: #1b202a; }

@@ -14,8 +14,11 @@ use opusmate_core::library::{
     LibraryEntry, LibraryScanSummary, LibraryStats, library_stats, list_library_filtered_page,
     scan_library_with_progress,
 };
+use opusmate_core::metatags::{metadata_from_tags, read_tags};
+use opusmate_core::naming::{DEFAULT_TEMPLATE, render_filename, sanitize_filename};
 use opusmate_core::progress::ProgressSink;
 use opusmate_core::selection::{PathValidation, SelectionSummary, inspect_paths, validate_path};
+use opusmate_core::watermarks::{WatermarkRules, clean_text};
 use serde::Deserialize;
 use serde_json::Value;
 use tauri::{Emitter, Manager, State};
@@ -256,6 +259,12 @@ struct QueueConversionOptions {
     normalize: bool,
     clean_tags: bool,
     copy_covers: bool,
+    #[serde(default = "default_filename_template")]
+    filename_template: String,
+}
+
+fn default_filename_template() -> String {
+    DEFAULT_TEMPLATE.to_owned()
 }
 
 #[tauri::command]
@@ -547,11 +556,9 @@ fn default_ffmpeg_path(
     app: &tauri::AppHandle,
     configured: Option<&str>,
 ) -> Result<PathBuf, String> {
-    if let Some(path) = configured.filter(|path| !path.trim().is_empty()) {
-        return Ok(PathBuf::from(path));
-    }
-
-    // En modo portátil FFmpeg viaja junto al ejecutable.
+    // Orden único de resolución: portátil, recurso del instalador, ruta
+    // configurada y, por último, PATH. Así el paquete funciona sin instalar
+    // nada y una ruta antigua no tapa el binario incluido.
     if let Ok(executable) = std::env::current_exe()
         && let Some(directory) = executable.parent()
     {
@@ -568,6 +575,10 @@ fn default_ffmpeg_path(
         .join("ffmpeg.exe");
     if bundled.is_file() {
         return Ok(bundled);
+    }
+
+    if let Some(path) = configured.filter(|path| !path.trim().is_empty()) {
+        return Ok(PathBuf::from(path));
     }
 
     Ok(PathBuf::from("ffmpeg"))
@@ -712,6 +723,50 @@ fn show_in_explorer(path: String) -> Result<(), String> {
         .map_err(|error| format!("No se pudo abrir la ubicación en el explorador: {error}"))
 }
 
+fn conversion_destination(
+    source: &Path,
+    output_dir: &Path,
+    format: OutputFormat,
+    template: &str,
+    clean_tags: bool,
+    used: &mut HashSet<String>,
+) -> Result<PathBuf, String> {
+    let tags = read_tags(source).unwrap_or_default();
+    let metadata = metadata_from_tags(&tags);
+    let mut stem = render_filename(template, &metadata, source)
+        .map_err(|error| format!("No se pudo preparar el nombre de salida: {error}"))?;
+    if clean_tags {
+        let cleaned = clean_text(&stem, &WatermarkRules::default())
+            .map_err(|error| format!("No se pudo limpiar el nombre de salida: {error}"))?;
+        if !cleaned.is_empty() {
+            stem = cleaned;
+        }
+    }
+    let mut base = sanitize_filename(&stem);
+    if base.is_empty() {
+        base = source
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+    }
+    if base.is_empty() {
+        base = "audio".to_owned();
+    }
+    let extension = format.extension();
+    let mut suffix = 2;
+    let mut candidate = base.clone();
+    loop {
+        let destination = output_dir.join(format!("{candidate}.{extension}"));
+        let key = destination.to_string_lossy().to_lowercase();
+        if !destination.exists() && used.insert(key) {
+            return Ok(destination);
+        }
+        candidate = format!("{base} ({suffix})");
+        suffix += 1;
+    }
+}
+
 #[tauri::command]
 async fn convert_track(
     app: tauri::AppHandle,
@@ -800,6 +855,7 @@ async fn convert_queue(
         normalize,
         clean_tags,
         copy_covers,
+        filename_template,
     } = options;
     if sources.is_empty() {
         return Err("Añade al menos un archivo para convertir.".to_owned());
@@ -842,6 +898,11 @@ async fn convert_queue(
         let total = sources.len();
         let output_root = PathBuf::from(output_directory);
         let ffmpeg = ffmpeg_path;
+        let template = if filename_template.trim().is_empty() {
+            DEFAULT_TEMPLATE.to_owned()
+        } else {
+            filename_template
+        };
         let mut destinations = HashSet::new();
         let mut items = Vec::new();
         let mut source_bytes = 0_u64;
@@ -861,21 +922,25 @@ async fn convert_queue(
             } else {
                 output_root.clone()
             };
-            let mut destination = output_dir.join(source.file_name().unwrap_or_default());
-            destination.set_extension(output_format.extension());
-            if !destinations.insert(destination.clone()) {
-                let parent_name = source
-                    .parent()
-                    .and_then(|path| path.file_name())
-                    .unwrap_or_default()
-                    .to_string_lossy();
-                let stem = source.file_stem().unwrap_or_default().to_string_lossy();
-                destination = output_dir.join(format!(
-                    "{stem} - {parent_name}.{}",
-                    output_format.extension()
-                ));
-                destinations.insert(destination.clone());
-            }
+            let destination = match conversion_destination(
+                source,
+                &output_dir,
+                output_format,
+                &template,
+                clean_tags,
+                &mut destinations,
+            ) {
+                Ok(destination) => destination,
+                Err(error) => {
+                    items.push(serde_json::json!({
+                        "source": source,
+                        "destination": output_dir,
+                        "status": "error",
+                        "error": error
+                    }));
+                    continue;
+                }
+            };
 
             task_progress.update(index, total, source);
             let _ = app_for_task.emit(
@@ -1141,4 +1206,91 @@ fn main() {
         elapsed_ms = process_started.elapsed().as_millis(),
         "OpusMate stopped"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_mp3(path: &Path) {
+        let frame_size = 417;
+        let mut bytes = Vec::new();
+        for _ in 0..4 {
+            bytes.extend_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+            bytes.extend(std::iter::repeat_n(0, frame_size - 4));
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn conversion_destination_cleans_names_and_reserves_collisions() {
+        let temp = tempfile::tempdir().unwrap();
+        let output = temp.path().join("opus");
+        std::fs::create_dir_all(&output).unwrap();
+        let first = temp
+            .path()
+            .join("A Horse With No Name_spotdown.org (1).mp3");
+        let second = temp.path().join("A Horse with No Name_spotdown.org.mp3");
+        make_mp3(&first);
+        make_mp3(&second);
+        let mut used = HashSet::new();
+        let first_destination = conversion_destination(
+            &first,
+            &output,
+            OutputFormat::Opus,
+            DEFAULT_TEMPLATE,
+            true,
+            &mut used,
+        )
+        .unwrap();
+        let second_destination = conversion_destination(
+            &second,
+            &output,
+            OutputFormat::Opus,
+            DEFAULT_TEMPLATE,
+            true,
+            &mut used,
+        )
+        .unwrap();
+        assert_eq!(
+            first_destination.file_name().unwrap().to_string_lossy(),
+            "A Horse With No Name.opus"
+        );
+        assert_eq!(
+            second_destination.file_name().unwrap().to_string_lossy(),
+            "A Horse with No Name (2).opus"
+        );
+        assert!(!first_destination.exists());
+    }
+
+    #[test]
+    fn conversion_destination_uses_template_and_cleans_tags() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("Flames of Fortune_spotdown.org.mp3");
+        make_mp3(&source);
+        opusmate_core::metatags::write_tags(
+            &source,
+            &opusmate_core::metatags::TagUpdates::from([
+                (
+                    "artist".to_owned(),
+                    Some("Don Toliver & Ludwig Göransson, Sinners Movie".to_owned()),
+                ),
+                ("title".to_owned(), Some("Flames of Fortune".to_owned())),
+            ]),
+            false,
+        )
+        .unwrap();
+        let destination = conversion_destination(
+            &source,
+            temp.path(),
+            OutputFormat::Opus,
+            "{artist} - {title}",
+            true,
+            &mut HashSet::new(),
+        )
+        .unwrap();
+        let name = destination.file_name().unwrap().to_string_lossy();
+        assert!(!name.contains("spotdown"));
+        assert!(name.contains("Flames of Fortune.opus"));
+    }
 }

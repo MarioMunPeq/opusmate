@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::bitrate::{BitrateChoice, BitratePlan, plan_bitrate};
@@ -135,7 +136,7 @@ pub fn convert_file_with_cancel(
         options,
         known_source_kbps,
         source_is_lossless || options.format.is_lossless(),
-    )?;
+    );
     let plan = plan_bitrate(
         options.quality,
         source_kbps,
@@ -343,75 +344,201 @@ fn opus_bitrate_kbps(path: &Path) -> Option<u16> {
         .filter(|bitrate| *bitrate > 0)
 }
 
+#[derive(Debug, Clone, Default)]
+struct SourceMedia {
+    bitrate_kbps: Option<u16>,
+    duration_seconds: Option<f64>,
+    codec: Option<String>,
+    channels: Option<u32>,
+}
+
 fn source_bitrate(
     options: &ConversionOptions,
     known_source_kbps: Option<u16>,
     skip_probe: bool,
-) -> Result<(Option<u16>, Option<String>)> {
+) -> (Option<u16>, Option<String>) {
     if skip_probe {
-        return Ok((None, None));
+        return (None, None);
     }
-    if let Some(bitrate) = known_source_kbps {
-        return Ok((Some(bitrate), None));
+    if let Some(bitrate) = known_source_kbps.filter(|bitrate| *bitrate > 0) {
+        return (Some(bitrate), None);
     }
 
-    let ffprobe = sibling_ffprobe(&options.ffmpeg);
-    let probe_warning = match crate::process::new_command(&ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "a:0",
-            "-show_entries",
-            "stream=bit_rate",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-        ])
-        .arg(&options.source)
-        .output()
-    {
-        Ok(output) if output.status.success() => {
-            if let Some(bitrate) = String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .find_map(|line| line.trim().parse::<u32>().ok())
-                .map(|bits_per_second| (bits_per_second / 1000).min(u32::from(u16::MAX)) as u16)
-                .filter(|bitrate| *bitrate > 0)
-            {
-                return Ok((Some(bitrate), None));
-            }
-            Some("ffprobe no informó un bitrate de audio.".to_owned())
-        }
-        Ok(output) => Some(format!(
-            "ffprobe no pudo medir el bitrate: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )),
-        Err(error) => Some(format!("No se pudo iniciar ffprobe: {error}")),
-    };
-    if options.dry_run {
-        Ok((
-            None,
-            Some(format!(
-                "{} La vista previa usa el bitrate predeterminado; indica --source-kbps para verificar el límite.",
-                probe_warning.unwrap_or_else(|| {
-                    "No se pudo verificar el bitrate del original.".to_owned()
-                })
-            )),
-        ))
+    let SourceMedia {
+        bitrate_kbps,
+        duration_seconds,
+        codec,
+        channels,
+    } = probe_source_media(&options.source, &options.ffmpeg);
+    if let Some(bitrate) = bitrate_kbps.filter(|bitrate| *bitrate > 0) {
+        return (Some(bitrate), None);
+    }
+    let mut details = Vec::new();
+    if let Some(codec) = codec.filter(|codec| !codec.is_empty()) {
+        details.push(codec);
+    }
+    if let Some(channels) = channels.filter(|channels| *channels > 0) {
+        details.push(format!(
+            "{channels} {}",
+            if channels == 1 { "canal" } else { "canales" }
+        ));
+    }
+    let detail_hint = if details.is_empty() {
+        String::new()
     } else {
-        Err(CoreError::InvalidInput(format!(
-            "{} Usa --source-kbps o instala ffprobe para garantizar que la salida no supere el original.",
-            probe_warning
-                .unwrap_or_else(|| { "No se pudo verificar el bitrate del original.".to_owned() })
-        )))
+        format!(" ({}).", details.join(", "))
+    };
+    let duration_hint = duration_seconds
+        .map(|duration| format!(" Se detectó una duración de {duration:.1} s."))
+        .unwrap_or_default();
+    (
+        None,
+        Some(format!(
+            "No se pudo leer el bitrate del original{detail_hint} Se usará la calidad elegida sin compararla con el original.{duration_hint}"
+        )),
+    )
+}
+
+/// Lee bitrate y duración con lofty y completa lo que falte con la salida
+/// informativa de `ffmpeg -i`. No depende de ffprobe.
+fn probe_source_media(source: &Path, ffmpeg: &Path) -> SourceMedia {
+    let lofty = lofty_source_media(source).unwrap_or_default();
+    if lofty.bitrate_kbps.is_some() && lofty.duration_seconds.is_some() {
+        return lofty;
+    }
+    let fallback = ffmpeg_source_media(source, ffmpeg);
+    let duration_seconds = lofty.duration_seconds.or(fallback.duration_seconds);
+    let bitrate_kbps = lofty
+        .bitrate_kbps
+        .or(fallback.bitrate_kbps)
+        .or_else(|| estimated_bitrate_kbps(source, duration_seconds));
+    SourceMedia {
+        bitrate_kbps,
+        duration_seconds,
+        codec: lofty.codec.or(fallback.codec),
+        channels: lofty.channels.or(fallback.channels),
     }
 }
 
-fn sibling_ffprobe(ffmpeg: &Path) -> PathBuf {
-    let extension = ffmpeg
-        .extension()
-        .map(|extension| format!(".{}", extension.to_string_lossy()))
-        .unwrap_or_default();
-    ffmpeg.with_file_name(format!("ffprobe{extension}"))
+fn lofty_source_media(path: &Path) -> Option<SourceMedia> {
+    use lofty::file::{AudioFile, TaggedFileExt};
+    let file = lofty::read_from_path(path).ok()?;
+    let codec = Some(file_type_codec(file.file_type()).to_owned());
+    let properties = file.properties();
+    let duration_seconds = {
+        let duration = properties.duration().as_secs_f64();
+        (duration.is_finite() && duration > 0.0).then_some(duration)
+    };
+    let bitrate_kbps = properties
+        .audio_bitrate()
+        .filter(|bitrate| *bitrate > 0)
+        .map(|bitrate| bitrate.min(u32::from(u16::MAX)) as u16)
+        .or_else(|| estimated_bitrate_kbps(path, duration_seconds));
+    let channels = properties.channels().map(u32::from);
+    (bitrate_kbps.is_some() || duration_seconds.is_some()).then_some(SourceMedia {
+        bitrate_kbps,
+        duration_seconds,
+        codec,
+        channels,
+    })
+}
+
+fn file_type_codec(file_type: lofty::file::FileType) -> &'static str {
+    match file_type {
+        lofty::file::FileType::Aac => "aac",
+        lofty::file::FileType::Aiff => "aiff",
+        lofty::file::FileType::Flac => "flac",
+        lofty::file::FileType::Mpeg => "mp3",
+        lofty::file::FileType::Mp4 => "m4a",
+        lofty::file::FileType::Opus => "opus",
+        lofty::file::FileType::Vorbis => "vorbis",
+        lofty::file::FileType::Wav => "pcm",
+        _ => "audio",
+    }
+}
+
+fn estimated_bitrate_kbps(path: &Path, duration_seconds: Option<f64>) -> Option<u16> {
+    let duration = duration_seconds.filter(|duration| *duration > 0.0)?;
+    let size = std::fs::metadata(path).ok()?.len();
+    let bitrate = (size as f64 * 8.0 / duration / 1000.0).round() as u32;
+    u16::try_from(bitrate).ok().filter(|bitrate| *bitrate > 0)
+}
+
+fn ffmpeg_source_media(source: &Path, ffmpeg: &Path) -> SourceMedia {
+    let Ok(output) = crate::process::new_command(ffmpeg)
+        .args(["-hide_banner", "-nostdin", "-i"])
+        .arg(source)
+        .output()
+    else {
+        return SourceMedia::default();
+    };
+    parse_ffmpeg_media_info(&String::from_utf8_lossy(&output.stderr))
+}
+
+fn parse_ffmpeg_media_info(text: &str) -> SourceMedia {
+    let duration_regex =
+        Regex::new(r"(?i)Duration:\s*(\d+):(\d+):(\d+(?:[.,]\d+)?)").expect("static regex");
+    let duration_seconds = duration_regex.captures(text).and_then(|captures| {
+        let hours = captures.get(1)?.as_str().parse::<f64>().ok()?;
+        let minutes = captures.get(2)?.as_str().parse::<f64>().ok()?;
+        let seconds = captures
+            .get(3)?
+            .as_str()
+            .replace(',', ".")
+            .parse::<f64>()
+            .ok()?;
+        Some(hours * 3600.0 + minutes * 60.0 + seconds)
+    });
+    let bitrate_regex = Regex::new(r"(?i)(\d+)\s*kb/s").expect("static regex");
+    let audio_line = text
+        .lines()
+        .find(|line| line.contains("Audio:"))
+        .unwrap_or(text);
+    let bitrate_kbps = bitrate_regex
+        .captures_iter(audio_line)
+        .filter_map(|captures| captures.get(1)?.as_str().parse::<u32>().ok())
+        .next()
+        .map(|bitrate| bitrate.min(u32::from(u16::MAX)) as u16)
+        .filter(|bitrate| *bitrate > 0)
+        .or_else(|| {
+            bitrate_regex
+                .captures_iter(text)
+                .filter_map(|captures| captures.get(1)?.as_str().parse::<u32>().ok())
+                .next()
+                .map(|bitrate| bitrate.min(u32::from(u16::MAX)) as u16)
+                .filter(|bitrate| *bitrate > 0)
+        });
+    let codec = audio_line
+        .split_once("Audio:")
+        .map(|(_, rest)| rest)
+        .and_then(|rest| rest.trim().split([' ', ',']).next())
+        .filter(|codec| !codec.is_empty())
+        .map(str::to_owned);
+    let channel_word = Regex::new(r"(?i)\b(mono|stereo|quad|5\.1|7\.1)\b").expect("static regex");
+    let channels = channel_word
+        .captures(audio_line)
+        .and_then(
+            |captures| match captures.get(1)?.as_str().to_ascii_lowercase().as_str() {
+                "mono" => Some(1),
+                "stereo" => Some(2),
+                "quad" => Some(4),
+                "5.1" => Some(6),
+                "7.1" => Some(8),
+                _ => None,
+            },
+        )
+        .or_else(|| {
+            Regex::new(r"(?i)(\d+)\s+channels")
+                .expect("static regex")
+                .captures(audio_line)
+                .and_then(|captures| captures.get(1)?.as_str().parse::<u32>().ok())
+        });
+    SourceMedia {
+        bitrate_kbps,
+        duration_seconds,
+        codec,
+        channels,
+    }
 }
 
 fn combine_warnings(first: Option<String>, second: Option<String>) -> Option<String> {
@@ -528,30 +655,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_real_lossy_conversion_when_source_bitrate_cannot_be_verified() {
-        let temp = tempfile::tempdir().unwrap();
-        let source = temp.path().join("input.mp3");
-        std::fs::write(&source, b"fixture").unwrap();
-        let error = convert_file(&ConversionOptions {
-            source,
-            destination: temp.path().join("out.opus"),
-            format: OutputFormat::Opus,
-            quality: BitrateChoice::Preset(192),
-            source_kbps: None,
-            source_is_lossless: false,
-            copy_covers: false,
-            clean_tags: false,
-            normalize: false,
-            target_lufs: -18.0,
-            ffmpeg: temp.path().join("ffmpeg-not-installed.exe"),
-            dry_run: false,
-        })
-        .unwrap_err();
-        assert!(error.to_string().contains("--source-kbps"));
-    }
-
-    #[test]
-    fn warns_when_dry_run_cannot_verify_source_bitrate() {
+    fn plans_with_the_requested_bitrate_when_source_cannot_be_probed() {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("input.mp3");
         std::fs::write(&source, b"fixture").unwrap();
@@ -571,6 +675,146 @@ mod tests {
         })
         .unwrap();
         assert_eq!(result.bitrate_kbps, Some(192));
-        assert!(result.warning_es.unwrap().contains("--source-kbps"));
+        let warning = result.warning_es.unwrap();
+        assert!(warning.contains("No se pudo leer el bitrate"));
+        assert!(!warning.contains("--source-kbps"));
+        assert!(!warning.contains("ffprobe"));
+    }
+
+    #[test]
+    fn parses_bitrate_and_duration_from_ffmpeg_stderr() {
+        let info = r#"
+            Duration: 00:03:21.45, start: 0.000000, bitrate: 321 kb/s
+            Stream #0:0: Audio: mp3, 44100 Hz, stereo, fltp, 320 kb/s
+        "#;
+        let media = parse_ffmpeg_media_info(info);
+        assert_eq!(media.bitrate_kbps, Some(320));
+        assert!((media.duration_seconds.unwrap() - 201.45).abs() < 0.01);
+        assert_eq!(media.codec.as_deref(), Some("mp3"));
+        assert_eq!(media.channels, Some(2));
+    }
+
+    fn available_ffmpeg() -> Option<PathBuf> {
+        let status = crate::process::new_command("ffmpeg")
+            .args(["-hide_banner", "-version"])
+            .output()
+            .ok()?;
+        if !status.status.success() {
+            return None;
+        }
+        let locator = if cfg!(windows) { "where" } else { "which" };
+        let located = crate::process::new_command(locator)
+            .arg("ffmpeg")
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty())
+                    .map(PathBuf::from)
+            })
+            .filter(|path| path.is_file());
+        Some(located.unwrap_or_else(|| PathBuf::from("ffmpeg")))
+    }
+
+    #[test]
+    fn converts_thirteen_mp3_without_ffprobe() {
+        let Some(ffmpeg) = available_ffmpeg() else {
+            eprintln!("FFmpeg no está disponible; se omite la prueba de conversión real.");
+            return;
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let exe_name = if cfg!(windows) {
+            "ffmpeg-without-ffprobe.exe"
+        } else {
+            "ffmpeg-without-ffprobe"
+        };
+        let ffmpeg_without_probe = temp.path().join(exe_name);
+        if std::fs::hard_link(&ffmpeg, &ffmpeg_without_probe).is_err() {
+            std::fs::copy(&ffmpeg, &ffmpeg_without_probe).unwrap();
+        }
+        assert!(
+            !temp
+                .path()
+                .join(if cfg!(windows) {
+                    "ffprobe.exe"
+                } else {
+                    "ffprobe"
+                })
+                .exists(),
+            "la prueba debe ejecutarse sin ffprobe junto a FFmpeg"
+        );
+
+        let source_root = temp.path().join("origen");
+        let output_root = temp.path().join("salida");
+        std::fs::create_dir_all(&source_root).unwrap();
+        for index in 0..13 {
+            let source = source_root.join(format!("Tema {index:02}_spotdown.org.mp3"));
+            let output = crate::process::new_command(&ffmpeg)
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=44100:cl=stereo",
+                    "-t",
+                    "0.15",
+                    "-c:a",
+                    "libmp3lame",
+                    "-b:a",
+                    "128k",
+                    "-y",
+                ])
+                .arg(&source)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let destination = output_root.join(format!("Tema {index:02}.opus"));
+            let result = convert_file(&ConversionOptions {
+                source,
+                destination,
+                format: OutputFormat::Opus,
+                quality: BitrateChoice::Preset(64),
+                source_kbps: None,
+                source_is_lossless: false,
+                copy_covers: false,
+                clean_tags: false,
+                normalize: false,
+                target_lufs: -18.0,
+                ffmpeg: ffmpeg_without_probe.clone(),
+                dry_run: false,
+            })
+            .unwrap();
+            assert_eq!(result.status, ConversionStatus::Converted);
+            assert!(
+                !result
+                    .warning_es
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("ffprobe")
+            );
+            assert!(
+                !result
+                    .warning_es
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("No se pudo leer el bitrate"),
+                "el bitrate debe leerse sin ffprobe: {:?}",
+                result.warning_es
+            );
+        }
+        assert_eq!(
+            std::fs::read_dir(&output_root).unwrap().count(),
+            13,
+            "deben generarse los 13 Opus"
+        );
     }
 }

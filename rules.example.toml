@@ -10,10 +10,11 @@
 [cleanup]
 # Expresiones regulares que se eliminan de los tags.
 patterns = [
-  'https?://\S*spotdown\S*',
-  '\[?\s*spotdownloader\.com\s*\]?',
-  '_?spotdown\.org',
-  '\[?\s*y2mate[^\]\s]*\]?',
+  '(?i)https?://\S*spotdown\S*(?:\s*\(\d+\))?',
+  '(?i)\[?\s*spotdownloader\.com\s*\]?(?:\s*\(\d+\))?',
+  '(?i)_?spotdown\.(?:org|com)(?:\s*\(\d+\))?',
+  '(?i)\[?\s*y2mate[^\]\s]*(?:\s*\(\d+\))?',
+  '(?i)[\s._\-\[\(]*(?:spotdown(?:loader)?|y2mate|ytmp3|mp3juice|ssyoutube|savefrom|convert2mp3|onlinevideoconverter|yt1s|9convert|320ytmp3|flvto|onlymp3|mp3download|youtube-mp3|yt5s)(?:\.[a-z0-9-]+)*(?:/[^\s]*)?\s*(?:\(\d+\))?',
 ]
 
 # Si tras limpiar uno de estos campos queda vacío, se elimina.
@@ -21,10 +22,14 @@ free_fields = [
   "comment",
   "comments",
   "description",
+  "copyright",
   "url",
+  "copyright_url",
+  "publisher_url",
   "website",
   "www",
   "purl",
+  "encoder",
 ]
 
 # Caracteres que se recortan de los extremos del texto limpio.
@@ -33,20 +38,26 @@ trim_chars = " ._-"
 [watermarks]
 # Patrones que delatan una marca de agua. Se eliminan al aplicar.
 patterns = [
-  'https?://\S+',
+  'https?://\S*',
   '\bwww\.\S+',
-  '\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|me|co|xyz|info|biz|tv|fm|to|cc|link|site|online|app|dev|ru|es|mx|ar|cl|pe|us|uk|de|fr|it|nl|pl|br|pt)\b(?:/\S*)?',
+  '(?i)(?:^|[^a-z0-9])(?:[a-z0-9-]+\.)+(?:com|net|org|io|me|co|xyz|info|biz|tv|fm|to|cc|link|site|online|app|dev|ru|es|mx|ar|cl|pe|us|uk|de|fr|it|nl|pl|br|pt)\b(?:/\S*)?',
+  '(?i)(?:spotdown(?:loader)?|y2mate|ytmp3|mp3juice|ssyoutube|savefrom|convert2mp3|onlinevideoconverter|yt1s|9convert|320ytmp3|flvto|onlymp3|mp3download|youtube-mp3|yt5s)(?:\.[a-z0-9-]+)*',
   '\bdownloaded\s+(?:from|at|via|by)\b[^.;\n]*',
   '\bripped\s+by\b[^.;\n]*',
   '\bfree\s+download\b[^.;\n]*',
-  '\b(?:spotdown|spotdownloader|y2mate|ytmp3|mp3juice|ssyoutube|savefrom|convert2mp3|onlinevideoconverter|yt1s|9convert|320ytmp3|flvto|onlymp3|mp3download|youtube-mp3|yt5s)\b[^\s]*',
+  '\b(?:mp3|music)\s+download\b[^.;\n]*',
+  '\b(?:converted|encoded)\s+(?:by|with|using)\b[^.;\n]*',
+  '\bsuscr[ií]bete\b[^.;\n]*',
 ]
 
 # Textos o expresiones que nunca deben marcarse (por ejemplo, tu propia web).
 whitelist = []
 
-# Campos donde se buscan textos idénticos repetidos entre archivos.
-frequency_fields = ["comment", "description", "album", "copyright"]
+# Campos libres donde se buscan textos idénticos repetidos entre archivos.
+# Artista, álbum, título, género, año y pista nunca se marcan por repetición.
+# Puedes añadir "encoder", "grouping" o "lyrics" si lo necesitas, pero los
+# valores técnicos compartidos (por ejemplo el encoder de FFmpeg) generan ruido.
+frequency_fields = ["comment", "description", "copyright", "website", "url"]
 
 # Número mínimo de archivos con el mismo texto para considerarlo sospechoso.
 min_repeats = 3

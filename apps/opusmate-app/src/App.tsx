@@ -94,16 +94,24 @@ interface TaskEvent {
 
 interface ConversionIssue {
   source: string;
+  name: string;
+  failed: boolean;
+}
+
+interface ConversionIssueGroup {
   reason: string;
   failed: boolean;
+  items: ConversionIssue[];
 }
 
 interface ConversionReport {
   converted: number;
   skipped: number;
   failed: number;
-  issues: ConversionIssue[];
-  hiddenIssues: number;
+  groups: ConversionIssueGroup[];
+  sourceBytes: number;
+  outputBytes: number;
+  resultFolder: string;
 }
 
 interface QueueResult {
@@ -188,6 +196,11 @@ function fileName(path: string): string {
   return path.slice(index + 1);
 }
 
+function parentDir(path: string): string {
+  const index = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  return index > 0 ? path.slice(0, index) : "";
+}
+
 function getErrorMessage(error: unknown): string {
   const detail = String(error);
   const lower = detail.toLocaleLowerCase();
@@ -234,6 +247,11 @@ function App() {
   const [convertFormat, setConvertFormat] = useState("opus");
   const [bitrate, setBitrate] = useState("128");
   const [customBitrate, setCustomBitrate] = useState(160);
+  const [convertNormalize, setConvertNormalize] = useState(true);
+  const [convertCleanTags, setConvertCleanTags] = useState(true);
+  const [convertCovers, setConvertCovers] = useState(true);
+  const [convertLufs, setConvertLufs] = useState(-18);
+  const [convertTemplate, setConvertTemplate] = useState("{artist} - {title}");
   const [activeJob, setActiveJob] = useState("");
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [database, setDatabase] = useState("");
@@ -260,6 +278,11 @@ function App() {
       localStorage.setItem(outputStorageKey, settings.output_directory);
     }
     document.documentElement.dataset.theme = settings.theme;
+    setConvertNormalize(settings.normalize);
+    setConvertCleanTags(settings.clean_tags);
+    setConvertCovers(settings.copy_covers);
+    setConvertLufs(settings.target_lufs);
+    setConvertTemplate(settings.filename_template || "{artist} - {title}");
   }, []);
 
   const selectedTrackSet = useMemo(() => new Set(selectedTrackPaths), [selectedTrackPaths]);
@@ -665,6 +688,14 @@ function App() {
       announce("error", "El bitrate personalizado debe estar entre 64 y 256 kbps.");
       return;
     }
+    if (convertNormalize && convertFormat === "opus" && (convertLufs < -30 || convertLufs > -5)) {
+      announce("error", "El objetivo de volumen debe estar entre -30 y -5 LUFS.");
+      return;
+    }
+    if (!convertTemplate.trim()) {
+      announce("error", "Indica una plantilla de nombre para los archivos convertidos.");
+      return;
+    }
     const jobId = crypto.randomUUID();
     setActiveJob(jobId);
     setResultPath("");
@@ -679,25 +710,35 @@ function App() {
           sameFolder,
           format: convertFormat,
           quality: bitrate === "custom" ? String(customBitrate) : bitrate,
-          targetLufs: appSettings?.target_lufs ?? -18,
+          targetLufs: convertLufs,
           ffmpeg: appSettings?.ffmpeg_path ?? null,
-          normalize: appSettings?.normalize ?? true,
-          cleanTags: appSettings?.clean_tags ?? true,
-          copyCovers: appSettings?.copy_covers ?? true,
+          normalize: convertNormalize,
+          cleanTags: convertCleanTags,
+          copyCovers: convertCovers,
+          filenameTemplate: convertTemplate.trim(),
         },
       });
       const firstOutput = result.items.find((item) => item.status === "converted")?.destination;
       if (firstOutput) setResultPath(firstOutput);
       if (result.items.some((item) => item.status === "converted")) setUndoAvailable(true);
-      const issues = result.items
-        .filter((item) => item.status !== "converted")
-        .map((item) => ({
+      const issues = result.items.flatMap((item) => {
+        if (item.status === "converted" && !item.warning) return [];
+        return [{
           source: item.source,
+          name: fileName(item.source),
           failed: item.status === "error",
           reason: item.error
             ?? item.warning
             ?? (item.status === "skipped" ? "Omitido sin detalle." : "Sin detalle."),
-        }));
+        }];
+      });
+      const grouped = new Map<string, ConversionIssueGroup>();
+      for (const issue of issues) {
+        const key = `${issue.failed ? "error" : "skip"}:${issue.reason}`;
+        const group = grouped.get(key) ?? { reason: issue.reason, failed: issue.failed, items: [] };
+        group.items.push({ source: issue.source, name: issue.name, failed: issue.failed });
+        grouped.set(key, group);
+      }
       const converted = result.converted ?? result.items.filter((item) => item.status === "converted").length;
       const skipped = result.skipped ?? result.items.filter((item) => item.status === "skipped").length;
       const failed = result.failed ?? result.items.filter((item) => item.status === "error").length;
@@ -705,8 +746,10 @@ function App() {
         converted,
         skipped,
         failed,
-        issues: issues.slice(0, 40),
-        hiddenIssues: Math.max(0, issues.length - 40),
+        groups: [...grouped.values()].sort((left, right) => right.items.length - left.items.length),
+        sourceBytes: result.sourceBytes ?? 0,
+        outputBytes: result.outputBytes ?? 0,
+        resultFolder: firstOutput ? parentDir(firstOutput) : "",
       });
     } catch (error) {
       if (isCancelledError(error)) {
@@ -753,6 +796,17 @@ function App() {
   const opusSourceCount = convertFormat === "opus"
     ? convertSources.filter((path) => path.toLocaleLowerCase().endsWith(".opus")).length
     : 0;
+  const outputExtension = convertFormat === "aac" ? "m4a" : convertFormat;
+  const outputExampleName = `${convertTemplate.trim() || "{artist} - {title}"}.${outputExtension}`;
+  const outputPreview = convertSources.length > 0
+    ? sameFolder
+      ? `${parentDir(convertSources[0])}\\opus\\${outputExampleName}`
+      : `${outputFolder.trim() || "…"}\\${outputExampleName}`
+    : sameFolder
+      ? `Cada archivo se guardará en <origen>\\opus\\${outputExampleName}`
+      : outputFolder.trim()
+        ? `${outputFolder.trim()}\\${outputExampleName}`
+        : "Elige la carpeta de salida para ver la ruta final.";
   const sourceFieldValue = selection.paths.length === 0
     ? convertSource
     : selection.paths.length === 1
@@ -937,33 +991,46 @@ function App() {
                     onChooseFiles={() => void chooseFiles(true)}
                     onChooseFolder={() => void chooseFolder("source")}
                   />
-                  <PathField
-                    label="Carpeta de salida"
-                    value={outputFolder}
-                    placeholder="Se usará <origen>\\opus"
-                    validation={pathValidation.output}
-                    picker="folder"
-                    onChange={(value) => {
-                      setOutputFolder(value);
-                      localStorage.setItem(outputStorageKey, value);
-                    }}
-                    onBlur={() => void validateField("output", outputFolder)}
-                    onChooseFolder={() => void chooseFolder("output")}
-                  />
-                  <label className="field-check">
-                    <input
-                      type="checkbox"
-                      checked={sameFolder}
+                  <label className="output-mode">Carpeta de salida
+                    <select
+                      value={sameFolder ? "adjacent" : "custom"}
                       onChange={(event) => {
-                        setSameFolder(event.target.checked);
-                        localStorage.setItem(sameFolderStorageKey, String(event.target.checked));
+                        const nextSameFolder = event.target.value === "adjacent";
+                        setSameFolder(nextSameFolder);
+                        localStorage.setItem(sameFolderStorageKey, String(nextSameFolder));
                       }}
-                    />
-                    Usar una subcarpeta <code>opus</code> junto al origen
+                    >
+                      <option value="adjacent">Junto al origen, en una subcarpeta /opus</option>
+                      <option value="custom">Otra carpeta</option>
+                    </select>
                   </label>
+                  {!sameFolder && (
+                    <PathField
+                      label="Carpeta de destino"
+                      value={outputFolder}
+                      placeholder="Elige la carpeta donde guardar los Opus…"
+                      validation={pathValidation.output}
+                      picker="folder"
+                      onChange={(value) => {
+                        setOutputFolder(value);
+                        localStorage.setItem(outputStorageKey, value);
+                      }}
+                      onBlur={() => void validateField("output", outputFolder)}
+                      onChooseFolder={() => void chooseFolder("output")}
+                    />
+                  )}
+                  <p className="output-preview" title={outputPreview}>Ruta final: <code>{outputPreview}</code></p>
                   <label>Formato<select value={convertFormat} onChange={(event) => setConvertFormat(event.target.value)}><option value="opus">Opus</option><option value="mp3">MP3</option><option value="aac">AAC</option><option value="flac">FLAC</option></select></label>
                   <label>Calidad<select value={bitrate} onChange={(event) => setBitrate(event.target.value)}><option value="auto">Auto (sin superar el original)</option>{[64, 96, 128, 160, 192, 256].map((rate) => <option key={rate} value={rate}>{rate} kbps</option>)}<option value="custom">Personalizado</option></select></label>
                   {bitrate === "custom" && <label>Bitrate personalizado<input type="number" min={64} max={256} value={customBitrate} onChange={(event) => setCustomBitrate(Number(event.target.value))} /></label>}
+                  <fieldset className="convert-options">
+                    <legend>Opciones</legend>
+                    <label className="field-check"><input type="checkbox" checked={convertNormalize} disabled={convertFormat !== "opus"} onChange={(event) => setConvertNormalize(event.target.checked)} />Normalizar volumen (R128){convertFormat !== "opus" ? " · solo Opus" : ""}</label>
+                    <label className="option-inline">Objetivo LUFS<input type="number" min={-30} max={-5} step={1} value={convertLufs} disabled={!convertNormalize || convertFormat !== "opus"} onChange={(event) => setConvertLufs(Number(event.target.value))} /></label>
+                    <label className="field-check"><input type="checkbox" checked={convertCleanTags} onChange={(event) => setConvertCleanTags(event.target.checked)} />Limpiar marcas de agua en nombre y etiquetas</label>
+                    <label className="field-check"><input type="checkbox" checked={convertCovers} onChange={(event) => setConvertCovers(event.target.checked)} />Conservar carátulas</label>
+                    <label className="option-template">Plantilla de nombre<input value={convertTemplate} onChange={(event) => setConvertTemplate(event.target.value)} placeholder="{artist} - {title}" /></label>
+                  </fieldset>
                 </div>
                 {opusSourceCount > 0 && (
                   <p className="convert-hint">
@@ -982,23 +1049,49 @@ function App() {
                       <strong>{conversionReport.converted.toLocaleString("es-ES")} convertidos</strong>
                       <span>{conversionReport.skipped.toLocaleString("es-ES")} omitidos</span>
                       <span className={conversionReport.failed > 0 ? "conversion-failed" : ""}>{conversionReport.failed.toLocaleString("es-ES")} fallidos</span>
+                      {conversionReport.converted > 0 && conversionReport.sourceBytes > 0 && (
+                        <span className="conversion-savings" title="Tamaño original frente al resultado convertido">
+                          Antes: {formatBytes(conversionReport.sourceBytes)}
+                          {" · Después: "}{formatBytes(conversionReport.outputBytes)}
+                          {" · Ahorro: "}{formatBytes(Math.max(0, conversionReport.sourceBytes - conversionReport.outputBytes))}
+                          {" ("}
+                          {((Math.max(0, conversionReport.sourceBytes - conversionReport.outputBytes) / conversionReport.sourceBytes) * 100).toFixed(1)}
+                          {" %)"}
+                        </span>
+                      )}
                     </div>
-                    {conversionReport.issues.length > 0 && (
-                      <ul className="conversion-issues">
-                        {conversionReport.issues.map((issue, index) => (
-                          <li key={`${issue.source}-${index}`} title={issue.source}>
-                            <span className={`conversion-issue-name ${issue.failed ? "failed" : ""}`}>{fileName(issue.source)}</span>
-                            <span className="conversion-issue-reason">{issue.reason}</span>
-                          </li>
+                    {conversionReport.groups.length > 0 && (
+                      <div className="conversion-groups">
+                        {conversionReport.groups.map((group) => (
+                          group.items.length === 1 ? (
+                            <div className="conversion-group single" key={`${group.failed}-${group.reason}`}>
+                              <span className={`conversion-issue-name ${group.failed ? "failed" : ""}`} title={group.items[0].source}>{group.items[0].name}</span>
+                              <span className="conversion-issue-reason">{group.reason}</span>
+                            </div>
+                          ) : (
+                            <details className="conversion-group" key={`${group.failed}-${group.reason}`}>
+                              <summary>
+                                <strong className={group.failed ? "conversion-failed" : ""}>{group.items.length.toLocaleString("es-ES")} archivos:</strong>
+                                <span className="conversion-issue-reason">{group.reason}</span>
+                              </summary>
+                              <ul>
+                                {group.items.map((issue) => (
+                                  <li key={issue.source} title={issue.source}>{issue.name}</li>
+                                ))}
+                              </ul>
+                            </details>
+                          )
                         ))}
-                        {conversionReport.hiddenIssues > 0 && (
-                          <li className="conversion-issue-more">+{conversionReport.hiddenIssues.toLocaleString("es-ES")} más…</li>
-                        )}
-                      </ul>
+                      </div>
                     )}
                   </div>
                 )}
-                {resultPath && (
+                {conversionReport?.resultFolder && (
+                  <button className="result-link" title={conversionReport.resultFolder} onClick={() => void invoke("show_in_explorer", { path: conversionReport.resultFolder }).catch((error: unknown) => announce("error", getErrorMessage(error)))}>
+                    <FolderOpen size={16} /> Abrir carpeta de salida
+                  </button>
+                )}
+                {!conversionReport?.resultFolder && resultPath && (
                   <button className="result-link" onClick={() => void invoke("show_in_explorer", { path: resultPath }).catch((error: unknown) => announce("error", getErrorMessage(error)))}>
                     <FolderOpen size={16} /> Mostrar resultado en el explorador
                   </button>

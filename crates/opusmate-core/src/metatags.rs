@@ -3,7 +3,7 @@ use std::path::Path;
 
 use lofty::config::WriteOptions;
 use lofty::file::TaggedFileExt;
-use lofty::tag::{ItemKey, Tag, TagExt};
+use lofty::tag::{ItemKey, ItemValue, Tag, TagExt};
 
 use crate::{CoreError, Result};
 
@@ -16,7 +16,7 @@ pub struct TagSnapshot {
     pub has_cover: bool,
 }
 
-const COMMON_FIELDS: [(&str, ItemKey); 20] = [
+const COMMON_FIELDS: [(&str, ItemKey); 23] = [
     ("artist", ItemKey::TrackArtist),
     ("albumartist", ItemKey::AlbumArtist),
     ("title", ItemKey::TrackTitle),
@@ -37,6 +37,9 @@ const COMMON_FIELDS: [(&str, ItemKey); 20] = [
     ("bpm", ItemKey::Bpm),
     ("isrc", ItemKey::Isrc),
     ("website", ItemKey::TrackArtistUrl),
+    ("url", ItemKey::AudioFileUrl),
+    ("copyright_url", ItemKey::CopyrightUrl),
+    ("publisher_url", ItemKey::PublisherUrl),
 ];
 
 pub fn read_tags(path: &Path) -> Result<TagMap> {
@@ -57,7 +60,13 @@ pub fn read_tag_snapshot(path: &Path) -> Result<TagSnapshot> {
     };
     let mut result = TagMap::new();
     for (name, key) in COMMON_FIELDS {
-        let values: Vec<String> = tag.get_strings(key).map(str::to_owned).collect();
+        let values: Vec<String> = tag
+            .get_items(key)
+            .filter_map(|item| match item.value() {
+                ItemValue::Text(value) | ItemValue::Locator(value) => Some(value.clone()),
+                _ => None,
+            })
+            .collect();
         if !values.is_empty() {
             result.insert(name.to_owned(), values);
         }
@@ -89,7 +98,10 @@ pub fn canonical_field(name: &str) -> Option<&'static str> {
         "comment" | "comments" => Some("comment"),
         "description" => Some("description"),
         "copyright" => Some("copyright"),
-        "website" | "url" | "www" | "purl" => Some("website"),
+        "website" | "www" | "purl" => Some("website"),
+        "url" | "audiofileurl" => Some("url"),
+        "copyright_url" | "copyrighturl" => Some("copyright_url"),
+        "publisher_url" | "publisherurl" => Some("publisher_url"),
         "encoder" | "encodedby" => Some("encoder"),
         "grouping" => Some("grouping"),
         "lyrics" => Some("lyrics"),
@@ -202,12 +214,33 @@ mod tests {
             ("artist".to_owned(), Some("Artista".to_owned())),
             ("title".to_owned(), Some("Tema".to_owned())),
             ("album".to_owned(), Some("Álbum".to_owned())),
+            (
+                "url".to_owned(),
+                Some("https://spotdown.org/audio".to_owned()),
+            ),
+            (
+                "copyright_url".to_owned(),
+                Some("https://example.com/copyright".to_owned()),
+            ),
+            (
+                "publisher_url".to_owned(),
+                Some("https://example.com/publisher".to_owned()),
+            ),
         ]);
         assert!(write_tags(&path, &updates, false).unwrap().changed);
         let tags = read_tags(&path).unwrap();
         assert_eq!(first_value(&tags, "artist"), "Artista");
         assert_eq!(first_value(&tags, "title"), "Tema");
         assert_eq!(metadata_from_tags(&tags).album, "Álbum");
+        assert_eq!(first_value(&tags, "url"), "https://spotdown.org/audio");
+        assert_eq!(
+            first_value(&tags, "copyright_url"),
+            "https://example.com/copyright"
+        );
+        assert_eq!(
+            first_value(&tags, "publisher_url"),
+            "https://example.com/publisher"
+        );
 
         write_tags(
             &path,
