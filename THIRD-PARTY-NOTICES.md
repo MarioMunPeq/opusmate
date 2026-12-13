@@ -12,7 +12,8 @@ componente.
 - Información legal: <https://ffmpeg.org/legal.html>
 - Compilación incluida: paquete LGPL de
   [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases),
-  Windows x64, `ffmpeg-n8.1-latest-win64-lgpl-8.1.zip`.
+  Windows x64, `ffmpeg-n8.1.4-18-g22b33bc196-win64-lgpl-8.1.zip`
+  (release `autobuild-2026-12-12-12-49`).
 - Texto de licencia: [FFMPEG-LICENSE.txt](FFMPEG-LICENSE.txt).
 
 El paquete portátil y el instalador copian `ffmpeg.exe` y su aviso de licencia.

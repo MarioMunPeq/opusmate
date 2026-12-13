@@ -39,6 +39,13 @@ jobs:
       - name: Instalar dependencias del frontend
         working-directory: apps/opusmate-app
         run: npm ci
+      - name: Cachear FFmpeg preparado
+        uses: actions/cache@v4
+        with:
+          path: apps/opusmate-app/src-tauri/target/ffmpeg-resources
+          key: ${{ runner.os }}-ffmpeg-n8.1.4-18-g22b33bc196-lgpl-8.1-v1
+          restore-keys: |
+            ${{ runner.os }}-ffmpeg-n8.1.4-18-g22b33bc196-lgpl-8.1-
       - name: Preparar FFmpeg LGPL
         working-directory: apps/opusmate-app
         run: npm run prepare:ffmpeg

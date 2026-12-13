@@ -11,11 +11,18 @@ la normalización R128 y el análisis de respaldo lo necesitan.
 
 | Dato | Valor |
 | --- | --- |
-| Paquete | `ffmpeg-n8.1-latest-win64-lgpl-8.1.zip` |
+| Paquete | `ffmpeg-n8.1.4-18-g22b33bc196-win64-lgpl-8.1.zip` |
+| Release | `autobuild-2026-12-12-12-49` |
 | Licencia | LGPL v3 (compilación sin componentes GPL) |
 | Plataforma | Windows x64 |
-| Tamaño de `ffmpeg.exe` | 134.102.016 bytes (127,9 MiB) |
+| SHA-256 del ZIP | `8b43d6bc05e0a33522d25bcb85c8ac850a4d488e129160f4db833c260fe99066` |
+| Tamaño de `ffmpeg.exe` | 134.102.528 bytes (127,9 MiB) |
 | Aviso incluido | `FFMPEG-LICENSE.txt` junto al ejecutable |
+
+La URL está fijada a una release concreta para que la descarga sea reproducible.
+El script exige un tamaño mínimo, comprueba el SHA-256, reintenta hasta tres
+veces y extrae el ZIP con `tar -xf`, usando `adm-zip` como respaldo. CI y release
+cachean la carpeta preparada con una clave basada en esa misma versión.
 
 El aviso de licencia se copia siempre al paquete portátil y al instalador. Si se
 sustituye el binario hay que conservar el aviso de la nueva compilación y revisar
