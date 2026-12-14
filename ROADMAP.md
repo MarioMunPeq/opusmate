@@ -1,0 +1,148 @@
+# Roadmap de OpusMate
+
+Estado actual: **v0.6.0** publicada (portable + instalador NSIS con actualizaciones automáticas, Windows 10/11).
+Este documento recoge las ideas y su prioridad. Se actualiza a medida que se avanza.
+
+**Leyenda:** `[x]` hecho · `[ ]` pendiente · 🔥 prioridad alta · 💡 idea a valorar
+
+---
+
+## Resumen por fases
+
+| Fase | Objetivo | Versión orientativa |
+|------|----------|---------------------|
+| 1. Difusión y feedback | Que se vea, que lo prueben y recoger fallos | v0.5.x |
+| 2. Comodidad | Actualizaciones automáticas, inglés, mejoras de uso | v0.6 |
+| 3. Funciones inteligentes | Huella acústica, modo vigilancia, perfiles de dispositivo | v0.7 – v0.8 |
+| 4. Calidad y alcance | Tests de interfaz, Linux/macOS, firma del `.exe` | v0.9 – v1.0 |
+
+---
+
+## Hecho hasta ahora
+
+- [x] Núcleo en Rust (`opusmate-core`) con CLI (`opusmate-cli`)
+- [x] Aplicación de escritorio con Tauri 2 + React/TypeScript
+- [x] Conversión a Opus, MP3, AAC y FLAC sin tocar los originales
+- [x] Bitrate inteligente (nunca supera el del origen) y detección de falsos lossless
+- [x] Limpieza de marcas de agua en nombres y etiquetas (`_spotdown.org`, etc.)
+- [x] Metadatos, carátulas, duplicados, renombrado y organización
+- [x] Normalización de volumen R128 y comparador original vs convertido
+- [x] Biblioteca SQLite con escaneo incremental
+- [x] Progreso global y cancelación real de tareas
+- [x] Versión portable sin consola, con ffmpeg incluido y datos en `./data`
+- [x] CI en GitHub Actions y Release automática (portable + instalador)
+- [x] README con capturas, licencias y avisos de terceros
+- [x] Icono propio de la aplicación
+- [x] Actualizaciones automáticas desde GitHub Releases en la versión instalada
+  (la portable solo avisa y enlaza a la Release)
+
+---
+
+## Fase 1: Difusión y feedback (v0.5.x)
+
+- [ ] 🔥 Anclar el repo en el perfil de GitHub y añadirlo al CV y al portfolio
+- [ ] 🔥 Pedir a 2–3 personas que lo prueben y abrir *issues* con lo que encuentren
+- [ ] Publicar en comunidades (r/rust, r/DataHoarder, Show HN) cuando haya algo de feedback
+- [ ] Sacar **v0.5.1** con los arreglos que salgan de las primeras pruebas
+
+---
+
+## Fase 2: Comodidad (v0.6)
+
+### [x] 🔥 Actualizaciones automáticas desde GitHub Releases (v0.6.0)
+
+Hecho: `tauri-plugin-updater` y `tauri-plugin-process` están conectados, la app
+comprueba `latest.json` en segundo plano al arrancar y ofrece un aviso discreto
+con notas, **Actualizar** / **Más tarde**, progreso y reinicio. Ajustes permite
+desactivar la comprobación o lanzarla manualmente. La versión portátil solo
+avisa y enlaza a la Release. El flujo de Release genera el `.sig` del instalador
+y `latest.json`, y falla con un mensaje claro si falta la clave de firma o el
+`pubkey` sigue siendo el marcador.
+
+Idea original: al abrir la app, comprueba si hay una versión nueva en GitHub y ofrece instalarla con un clic, sin tener que volver al repo.
+
+**Cómo funciona (Tauri 2):**
+
+1. La app consulta un archivo `latest.json` publicado en la última Release:
+   `https://github.com/MarioMunPeq/opusmate/releases/latest/download/latest.json`
+2. Ese archivo indica la versión nueva, la URL del instalador y su **firma**.
+3. Si la versión es mayor que la instalada, la app avisa, descarga el instalador, **verifica la firma** y lo ejecuta.
+
+**Piezas necesarias:**
+
+- Plugin `tauri-plugin-updater` (y `tauri-plugin-process` para reiniciar la app).
+- Un **par de claves de firma de actualizaciones**, que se generan una sola vez:
+  ```powershell
+  npm run tauri signer generate -- -w $HOME\.tauri\opusmate.key
+  ```
+  - La **clave pública** va en `tauri.conf.json` (`plugins.updater.pubkey`).
+  - La **clave privada** NO se sube nunca al repo: se guarda como *secret* de GitHub (`TAURI_SIGNING_PRIVATE_KEY` y, si lleva contraseña, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`).
+- En `tauri.conf.json`: activar `bundle.createUpdaterArtifacts` y configurar `plugins.updater.endpoints` con la URL del `latest.json`.
+- El workflow de Release debe generar y subir el `latest.json` y los archivos `.sig` junto al instalador. La acción oficial `tauri-apps/tauri-action` lo hace automáticamente.
+- En la interfaz: comprobar al arrancar (en segundo plano), mostrar un aviso discreto «Hay una versión nueva (0.x.y)» con notas de versión y botones *Actualizar* / *Más tarde*, y una opción en Ajustes para desactivar la comprobación.
+
+**Detalles importantes:**
+
+- La **firma de actualizaciones** (clave de Tauri) es distinta de la **firma de código de Windows** (la que quita el aviso de SmartScreen). La primera es gratis y obligatoria para el updater; la segunda es de pago y opcional.
+- Funciona bien con la versión **instalada (NSIS)**. En la versión **portable** no conviene sobrescribir el `.exe` en uso ni los datos: lo razonable es que solo **avise** de que hay versión nueva y enlace a la Release.
+- Cada Release nueva debe tener una versión mayor (semver). Si se publica una versión con el mismo número, no se detecta como actualización.
+- Probar siempre con dos versiones consecutivas (por ejemplo, instalar la 0.6.0 y publicar la 0.6.1 de prueba) antes de anunciarlo.
+- Si algún día se pierde la clave privada, los usuarios existentes ya no podrían actualizar automáticamente (tendrían que reinstalar). Hacer copia de seguridad de la clave.
+
+**Prompt de ejemplo para el agente de código:**
+
+```
+Añade actualizaciones automáticas a OpusMate con tauri-plugin-updater desde
+GitHub Releases. Genera la clave pública (yo creo la privada y la guardo como
+secret TAURI_SIGNING_PRIVATE_KEY), configura tauri.conf.json (pubkey,
+createUpdaterArtifacts, endpoint latest.json de la última Release), añade la
+comprobación al arrancar en segundo plano con aviso discreto, notas de versión
+y botones Actualizar / Más tarde, y la opción de desactivarla en Ajustes.
+En la versión portable (portable.flag) solo avisa y enlaza a la Release.
+Actualiza release.yml (tauri-action) para generar y subir latest.json y los .sig.
+NO hagas commits ni git add.
+```
+
+### Otras mejoras de comodidad
+
+- [ ] 🔥 Interfaz en inglés (selector de idioma en Ajustes) y README en inglés completo
+- [ ] Tema claro además del oscuro
+- [ ] Atajos de teclado y paleta de comandos más completa (`Ctrl+K`)
+- [ ] Recordar los ajustes de cada herramienta entre sesiones
+- [ ] Notificación del sistema al terminar una conversión larga
+- [ ] Opción «Apagar el equipo al terminar» para colas muy largas
+- [ ] Integración con el menú contextual de Windows («Convertir con OpusMate»)
+
+---
+
+## Fase 3: Funciones inteligentes (v0.7 – v0.8)
+
+- [ ] 💡 **Identificación por huella acústica** (AcoustID/Chromaprint + MusicBrainz) para etiquetar canciones sin metadatos, con caché local y revisión manual de las dudosas
+- [ ] 💡 **Modo vigilancia**: una carpeta de descargas que se convierte y limpia sola al aparecer archivos nuevos
+- [ ] 💡 **Perfiles de dispositivo** (móvil, coche, USB) con sincronización de solo lo nuevo
+- [ ] Comparador A/B con reproductor sincronizado y forma de onda/espectrograma más completos
+- [ ] Búsqueda de letras e incrustación opcional
+- [ ] Exportar informes de la biblioteca (JSON/CSV/HTML) con el ahorro total conseguido
+- [ ] Deshacer/historial global de cambios con vista de línea de tiempo
+- [ ] ffmpeg recortado (solo los códecs necesarios) para reducir el tamaño del paquete (hoy ~128 MB)
+
+---
+
+## Fase 4: Calidad y alcance (v0.9 – v1.0)
+
+- [ ] Tests de interfaz de extremo a extremo (Playwright) y test de integración del flujo completo
+- [ ] Tests de rendimiento (benchmarks) en CI para detectar regresiones
+- [ ] Versiones para **Linux** y **macOS** (Tauri las soporta; ampliar el CI con una matriz de sistemas)
+- [ ] 💡 Firma de código del `.exe` (para evitar el aviso de SmartScreen), solo si hay uso real que lo justifique
+- [ ] Paquetes adicionales: `winget`, `scoop` y Chocolatey
+- [ ] Revisión de licencias de ffmpeg y de todas las dependencias antes de la 1.0
+- [ ] Documentación de usuario (guía de uso con ejemplos) y de contribución
+- [ ] Hito **v1.0**: estable, documentada, con actualizaciones automáticas y al menos dos plataformas
+
+---
+
+## Cómo contribuir a este roadmap
+
+- Abre un *issue* con la etiqueta `sugerencia` para proponer ideas nuevas.
+- Marca con 👍 las que más te interesen: ayudan a priorizar.
+- Si vas a trabajar en algo de esta lista, comenta antes en el *issue* para evitar duplicar esfuerzos.

@@ -29,6 +29,7 @@
 - [Qué hace y por qué](#qué-hace-y-por-qué)
 - [Funciones](#funciones)
 - [Descarga e instalación](#descarga-e-instalación)
+- [Actualizaciones automáticas](#actualizaciones-automáticas)
 - [Uso rápido](#uso-rápido)
 - [CLI](#cli)
 - [Rendimiento](#rendimiento)
@@ -126,6 +127,48 @@ viven en AppData. Es la alternativa si prefieres una instalación tradicional.
 
 Windows puede mostrar SmartScreen la primera vez porque el ejecutable no está
 firmado. Pulsa **Más información** y después **Ejecutar de todas formas**.
+
+### Actualizaciones automáticas
+
+La versión instalada con NSIS comprueba al arrancar, en segundo plano y sin
+bloquear la interfaz, si hay una versión nueva en GitHub Releases. Si no hay
+conexión o el servicio falla, no muestra ningún error. Cuando encuentra una
+versión mayor aparece un aviso discreto con las notas y dos botones:
+
+- **Actualizar**: descarga el instalador de la Release, verifica su firma
+  criptográfica con la clave pública incluida en la aplicación, lo instala y
+  reinicia OpusMate.
+- **Más tarde**: oculta el aviso durante esta sesión.
+
+En **Ajustes** puedes desactivar la comprobación al arrancar y usar **Buscar
+actualizaciones** para consultarla manualmente.
+
+La comprobación lee el archivo `latest.json` publicado en la última Release:
+
+```text
+https://github.com/MarioMunPeq/opusmate/releases/latest/download/latest.json
+```
+
+Ese archivo indica la versión, las notas, la URL del instalador y su firma. El
+flujo de Release genera `latest.json` y el `.sig` del instalador, y publica
+ambos junto al paquete portátil. El actualizador solo instala paquetes cuya
+firma coincida con la clave pública de la aplicación.
+
+La versión **portátil** no se sobrescribe a sí misma: muestra el mismo aviso,
+pero el botón **Ver Release** abre la página de descarga para que sustituyas la
+carpeta cuando OpusMate esté cerrado. Los datos de `data` se conservan.
+
+> **Para el mantenedor:** genera el par de claves una sola vez con
+> `npm run tauri signer generate -- -w $HOME\.tauri\opusmate.key`, pega la clave
+> pública en `plugins.updater.pubkey` de
+> `apps\opusmate-app\src-tauri\tauri.conf.json` y guarda la privada como
+> secretos `TAURI_SIGNING_PRIVATE_KEY` y
+> `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` del repositorio. Sin la clave privada el
+> flujo de Release falla con un mensaje explícito. Mientras siga el marcador
+> `PEGA_AQUÍ_LA_CLAVE_PÚBLICA`, `tauri build --bundles nsis` fallará al firmar
+> los artefactos de actualización; pega la clave real antes de compilar el
+> instalador. Haz copia de seguridad de la clave: si se pierde, las
+> instalaciones existentes ya no podrán actualizarse automáticamente.
 
 ### Requisitos
 

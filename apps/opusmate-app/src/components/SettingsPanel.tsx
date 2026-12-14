@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { RotateCcw, Save, Settings2 } from "lucide-react";
+import { RefreshCw, RotateCcw, Save, Settings2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 export interface AppSettings {
@@ -16,11 +16,13 @@ export interface AppSettings {
   ffmpeg_path: string | null;
   rules_path: string | null;
   language: string;
+  check_updates: boolean;
 }
 
 interface SettingsPanelProps {
   onNotice: (kind: "success" | "error" | "info", text: string) => void;
   onSettingsSaved: (settings: AppSettings) => void;
+  onCheckUpdates: () => Promise<void>;
 }
 
 const defaults: AppSettings = {
@@ -36,11 +38,13 @@ const defaults: AppSettings = {
   ffmpeg_path: null,
   rules_path: null,
   language: "es",
+  check_updates: true,
 };
 
-export function SettingsPanel({ onNotice, onSettingsSaved }: SettingsPanelProps) {
+export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: SettingsPanelProps) {
   const [settings, setSettings] = useState(defaults);
   const [busy, setBusy] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -88,6 +92,15 @@ export function SettingsPanel({ onNotice, onSettingsSaved }: SettingsPanelProps)
     }
   }
 
+  async function checkUpdates() {
+    setCheckingUpdates(true);
+    try {
+      await onCheckUpdates();
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }
+
   async function resetSettings() {
     setSettings(defaults);
     if (!isTauri()) {
@@ -128,6 +141,17 @@ export function SettingsPanel({ onNotice, onSettingsSaved }: SettingsPanelProps)
         <CheckSetting label="Normalizar Opus (R128)" checked={settings.normalize} onChange={(value) => update("normalize", value)} />
         <CheckSetting label="Limpiar etiquetas en conversiones" checked={settings.clean_tags} onChange={(value) => update("clean_tags", value)} />
         <CheckSetting label="Copiar carátulas al convertir" checked={settings.copy_covers} onChange={(value) => update("copy_covers", value)} />
+        <CheckSetting label="Comprobar actualizaciones al arrancar" checked={settings.check_updates} onChange={(value) => update("check_updates", value)} />
+      </div>
+      <div className="settings-update-row">
+        <button className="button-secondary" onClick={() => void checkUpdates()} disabled={checkingUpdates} aria-busy={checkingUpdates}>
+          <RefreshCw size={15} className={checkingUpdates ? "spin" : undefined} />
+          {checkingUpdates ? "Buscando…" : "Buscar actualizaciones"}
+        </button>
+        <span>
+          La versión instalada descarga e instala la actualización. En modo portátil solo se muestra
+          el aviso con el enlace a la Release.
+        </span>
       </div>
       <div className="settings-actions">
         <button className="button-secondary" onClick={() => void resetSettings()} disabled={busy}><RotateCcw size={15} /> Restablecer</button>

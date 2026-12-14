@@ -21,6 +21,9 @@ pub struct Config {
     pub ffmpeg_path: Option<PathBuf>,
     pub rules_path: Option<PathBuf>,
     pub language: String,
+    /// Comprueba si hay versiones nuevas al arrancar. La app instalada puede
+    /// descargarlas; el modo portátil solo muestra el aviso.
+    pub check_updates: bool,
 }
 
 impl Default for Config {
@@ -38,6 +41,7 @@ impl Default for Config {
             ffmpeg_path: None,
             rules_path: None,
             language: "es".to_owned(),
+            check_updates: true,
         }
     }
 }
@@ -126,6 +130,18 @@ mod tests {
         };
         save_config(&config, &path).unwrap();
         assert_eq!(load_config(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn older_configs_enable_update_checks_by_default() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "bitrate_kbps = 128\nformat = \"opus\"\ntarget_lufs = -18.0\n",
+        )
+        .unwrap();
+        assert!(load_config(&path).unwrap().check_updates);
     }
 
     #[test]

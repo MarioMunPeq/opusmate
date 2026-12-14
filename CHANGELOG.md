@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.0
+
+- Actualizaciones automáticas desde GitHub Releases en la versión instalada:
+  al arrancar, en segundo plano y sin retrasar la interfaz, se consulta
+  `latest.json`; si hay una versión mayor se muestra un aviso discreto con las
+  notas y los botones **Actualizar** / **Más tarde**. La actualización descarga
+  el instalador, verifica la firma de Tauri y reinicia la aplicación.
+- La comprobación se puede desactivar en **Ajustes**, que también incluye
+  **Buscar actualizaciones** para consultarla manualmente. Sin conexión o con
+  el endpoint caído no se muestran errores.
+- La versión portátil no se sobrescribe: si hay una versión nueva solo muestra
+  el aviso y enlaza a la Release para sustituir la carpeta cuando esté cerrada.
+- Nuevos plugins `tauri-plugin-updater` y `tauri-plugin-process`, sus permisos
+  en capabilities y `bundle.createUpdaterArtifacts` en la configuración.
+- La Release genera y publica el `.sig` del instalador y `latest.json` junto al
+  paquete portátil. El flujo falla con un mensaje claro si falta
+  `TAURI_SIGNING_PRIVATE_KEY` o si `plugins.updater.pubkey` sigue con el
+  marcador.
+
 ## 0.5.0
 
 - Marcas de agua en nombres de archivo: la detección y la limpieza cubren

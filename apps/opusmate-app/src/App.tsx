@@ -2,6 +2,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AudioLines,
@@ -24,6 +26,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes, PathField, SelectionPanel, type SelectionSummary } from "./components/SelectionControls";
 import { FeatureWorkbench } from "./components/FeatureWorkbench";
 import { SettingsPanel, type AppSettings } from "./components/SettingsPanel";
+import { UpdateNotice } from "./components/UpdateNotice";
 
 type Section =
   | "Convertir"
@@ -254,6 +257,11 @@ function App() {
   const [convertTemplate, setConvertTemplate] = useState("{artist} - {title}");
   const [activeJob, setActiveJob] = useState("");
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [portable, setPortable] = useState(false);
+  const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null);
+  const [updateVisible, setUpdateVisible] = useState(false);
+  const [updateDownloading, setUpdateDownloading] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState(0);
   const [database, setDatabase] = useState("");
   const [resultPath, setResultPath] = useState("");
   const [conversionReport, setConversionReport] = useState<ConversionReport | null>(null);
@@ -346,6 +354,75 @@ function App() {
     );
   }, [announce]);
 
+  // La comprobación de actualizaciones nunca bloquea el arranque: se lanza
+  // después de cargar los ajustes y cualquier fallo de red se ignora.
+  const checkForUpdates = useCallback(async (manual = false) => {
+    if (!isTauri()) {
+      if (manual) announce("info", "Las actualizaciones se comprueban en la aplicación de escritorio.");
+      return;
+    }
+    try {
+      const update = await check();
+      if (update) {
+        setPendingUpdate(update);
+        setUpdateVisible(true);
+        if (manual) announce("info", `Hay una versión nueva (${update.version}).`);
+      } else if (manual) {
+        announce("info", "Ya tienes la última versión de OpusMate.");
+      }
+    } catch {
+      // Sin internet, endpoint caído o clave aún sin configurar: silencio.
+      if (manual) {
+        announce("info", "No se pudo comprobar la actualización. Revisa tu conexión e inténtalo más tarde.");
+      }
+    }
+  }, [announce]);
+
+  const installUpdate = useCallback(async () => {
+    if (!pendingUpdate) return;
+    if (portable) {
+      try {
+        await invoke("open_release_page", {
+          url: `https://github.com/MarioMunPeq/opusmate/releases/tag/v${pendingUpdate.version}`,
+        });
+        setUpdateVisible(false);
+      } catch (error) {
+        announce("error", getErrorMessage(error));
+      }
+      return;
+    }
+
+    setUpdateDownloading(true);
+    setUpdateProgress(0);
+    try {
+      let total = 0;
+      let downloaded = 0;
+      await pendingUpdate.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          setUpdateProgress(total > 0 ? Math.min(100, (downloaded / total) * 100) : 0);
+        } else if (event.event === "Finished") {
+          setUpdateProgress(100);
+        }
+      });
+      await relaunch();
+    } catch {
+      setUpdateDownloading(false);
+      setUpdateProgress(0);
+      announce("info", "No se pudo completar la actualización. Puedes descargarla desde la página de Releases.");
+    }
+  }, [announce, pendingUpdate, portable]);
+
+  // Comprobación silenciosa tras el arranque, con retraso para no competir con
+  // la primera carga de la interfaz ni con la restauración de la ventana.
+  useEffect(() => {
+    if (!isTauri() || !appSettings?.check_updates || pendingUpdate) return;
+    const timer = window.setTimeout(() => void checkForUpdates(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [appSettings?.check_updates, checkForUpdates, pendingUpdate]);
+
   // Escucha global de finalización. El progreso frecuente lo consume la barra
   // flotante aislada para no re-renderizar toda la aplicación.
   useEffect(() => {
@@ -434,7 +511,10 @@ function App() {
     let active = true;
     void invoke<AppPaths>("app_paths")
       .then((paths) => {
-        if (active) setDatabase(paths.database);
+        if (active) {
+          setDatabase(paths.database);
+          setPortable(paths.portable);
+        }
         // Las estadísticas se cargan en segundo plano; la tabla no espera.
         void invoke<LibraryStats>("get_library_stats", { database: paths.database })
           .then((nextStats) => {
@@ -1098,7 +1178,7 @@ function App() {
                 )}
               </div>
             ) : section === "Ajustes" ? (
-              <SettingsPanel onNotice={announce} onSettingsSaved={applySettings} />
+              <SettingsPanel onNotice={announce} onSettingsSaved={applySettings} onCheckUpdates={() => checkForUpdates(true)} />
             ) : (
               <FeatureWorkbench section={section} paths={selection.paths} settings={appSettings} onUndoAvailabilityChange={setUndoAvailable} onNotice={announce} />
             )}
@@ -1107,6 +1187,20 @@ function App() {
       </section>
 
       <TaskBar />
+
+      <AnimatePresence>
+        {updateVisible && pendingUpdate && (
+          <UpdateNotice
+            version={pendingUpdate.version}
+            notes={pendingUpdate.body ?? ""}
+            portable={portable}
+            downloading={updateDownloading}
+            progress={updateProgress}
+            onInstall={() => void installUpdate()}
+            onLater={() => setUpdateVisible(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {dragging && (
         <AnimatePresence>

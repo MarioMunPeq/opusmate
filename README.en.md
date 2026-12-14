@@ -32,6 +32,9 @@ duplicates, covers, metadata and loudness.
 - Side-by-side comparison with size savings, waveform, spectrum and A/B
   playback.
 - Real cooperative cancellation and a global progress bar for long tasks.
+- Automatic updates from GitHub Releases for the installed build, with signature
+  verification and restart. The portable build only shows the notice and links
+  to the new release.
 
 ## Download
 
@@ -47,6 +50,14 @@ Data is stored in `./data` next to the executable. FFmpeg LGPL,
 
 If SmartScreen appears, choose **More info** → **Run anyway**. The NSIS
 installer is available as an alternative for shortcuts and uninstallation.
+
+The installed build checks `latest.json` from the latest GitHub Release in the
+background at startup. When a newer version exists it shows a discreet notice;
+**Update** downloads the installer, verifies its Tauri signature and restarts
+the app, while **Later** hides the notice. The check can be disabled in Settings
+or run manually from there. It stays silent when offline or when the endpoint
+fails. The portable build never replaces itself: it only links to the release so
+you can swap the folder while OpusMate is closed.
 
 Requires Windows 10/11 64-bit.
 

@@ -1,6 +1,6 @@
 # Progreso de OpusMate
 
-Actualizado: 2026-12-12
+Actualizado: 2026-12-14
 
 ## Alcance y decisiones
 
@@ -73,6 +73,38 @@ de reglas.
 | 3. Interfaz | Hecha | Biblioteca unificada en un bloque con selector, arrastre y un botón; contadores reales o «—»; sidebar con datos; layout sin desbordamiento horizontal; tablas con scroll interno; tamaño/posición persistidos. |
 | 4. Pendientes | Hecha | Forma de onda y espectro medio en Comparar; miniaturas seleccionables en Carátulas; biblioteca virtualizada; análisis > aplicar con confirmación y deshacer en las herramientas. |
 | 5. Cierre | Hecha | Versión 0.3.0, README y CHANGELOG actualizados, validación completa y builds de release/portátil. |
+
+## Actualizaciones 0.6.0
+
+| Elemento | Estado | Detalle |
+|---|---|---|
+| Plugins y permisos | Hecha | `tauri-plugin-updater` y `tauri-plugin-process` en Rust y JS; `updater:default` y `process:allow-restart` en capabilities. |
+| Comprobación al arrancar | Hecha | A los 2 s, en segundo plano y tras cargar los ajustes; respeta `check_updates`, ignora fallos de red y no retrasa la primera pintura. |
+| Aviso y descarga | Hecha | Aviso «Hay una versión nueva (x.y.z)» con notas, **Actualizar** / **Más tarde**, progreso de descarga y reinicio con `relaunch`. |
+| Ajustes | Hecha | Interruptor «Comprobar actualizaciones al arrancar» y botón **Buscar actualizaciones**. |
+| Modo portátil | Hecha | Detecta `portable.flag` mediante `app_paths`; solo muestra el aviso y abre la Release con `open_release_page`, sin descargar ni instalar. |
+| Release | Hecha | `createUpdaterArtifacts`, `.exe.sig` y `latest.json` con firma y URL del instalador; el job comprueba la clave privada y que el `pubkey` no sea el marcador. |
+| Versión y documentación | Hecha | Versión 0.6.0 en workspace, app, package y Tauri; CHANGELOG, README, README.en y ROADMAP actualizados. |
+
+Validación de esta etapa:
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y
+  `cargo test --workspace`: correctos (88 core, 3 cancelación, 1 conversión sin
+  `ffprobe`, 5 CLI y 7 app).
+- `npm run lint` y `npm run build`: correctos.
+- `npm run build:portable`: genera `OpusMate-portable.zip` 0.6.0.
+- `npx tauri build --bundles nsis` con una clave de prueba y un `--config`
+  temporal: genera `OpusMate_0.6.0_x64-setup.exe` y su `.exe.sig`. Con el
+  marcador literal `PEGA_AQUÍ_LA_CLAVE_PÚBLICA` el firmado del actualizador
+  falla de forma intencionada hasta pegar la clave pública real; el flujo de
+  Release lo detecta antes y aborta con un mensaje claro.
+
+Pendiente de prueba manual:
+
+- Publicar dos versiones consecutivas (por ejemplo 0.6.0 y 0.6.1) para
+  comprobar el aviso, la descarga, la verificación de firma y el reinicio.
+- Revisar el aviso visual y el progreso en la app de escritorio con una Release
+  real; el modo portátil debe abrir el navegador y no descargar nada.
 
 ## Portado y pendientes
 

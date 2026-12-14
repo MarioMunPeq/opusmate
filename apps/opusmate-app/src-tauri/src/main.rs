@@ -683,6 +683,30 @@ fn validate_manual_path(path: String) -> Result<PathValidation, String> {
 }
 
 #[tauri::command]
+fn open_release_page(url: String) -> Result<(), String> {
+    let url = url.trim();
+    let expected = "https://github.com/MarioMunPeq/opusmate/releases/";
+    if !url.starts_with(expected) {
+        return Err("Solo se puede abrir la página oficial de Releases de OpusMate.".to_owned());
+    }
+
+    #[cfg(target_os = "windows")]
+    let result = opusmate_core::process::new_command("explorer.exe")
+        .arg(url)
+        .spawn();
+
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(url).spawn();
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(url).spawn();
+
+    result
+        .map(|_| ())
+        .map_err(|error| format!("No se pudo abrir la página de descargas: {error}"))
+}
+
+#[tauri::command]
 fn show_in_explorer(path: String) -> Result<(), String> {
     let path = PathBuf::from(opusmate_core::paths::clean_path_string(&path));
     if !path.exists() {
@@ -1136,6 +1160,8 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .setup(move |app| {
             info!(elapsed_ms = elapsed_since_start(), "tauri setup started");
@@ -1195,6 +1221,7 @@ fn main() {
             inspect_selection,
             validate_manual_path,
             show_in_explorer,
+            open_release_page,
             convert_track,
             convert_queue,
             cancel_operation,
