@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-label="OpusMate">
+  <rect width="256" height="256" rx="56" fill="#c7f36b"/>
+  <g stroke="#10130b" stroke-width="30" stroke-linecap="round">
+    <path d="M54 112v72"/>
+    <path d="M104 84v128"/>
+    <path d="M154 100v96"/>
+    <path d="M204 124v48"/>
+  </g>
+</svg>
