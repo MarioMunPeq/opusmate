@@ -12,6 +12,7 @@ pub mod duplicates;
 pub mod error;
 pub mod formats;
 pub mod library;
+pub mod message;
 pub mod metadata;
 pub mod metatags;
 pub mod naming;
@@ -28,3 +29,4 @@ pub mod visuals;
 pub mod watermarks;
 
 pub use error::{CoreError, Result};
+pub use message::Message;

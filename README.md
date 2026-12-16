@@ -20,7 +20,7 @@
   <a href="https://github.com/MarioMunPeq/opusmate/releases/latest"><img src="https://img.shields.io/badge/Instalador-NSIS-1f6feb?style=for-the-badge&logo=windows&logoColor=white" alt="Descargar instalador NSIS"></a>
 </p>
 
-<p align="center"><a href="README.en.md">English summary</a></p>
+<p align="center"><a href="README.en.md">Read in English</a></p>
 
 ## Contenido
 
@@ -101,6 +101,7 @@ vista previa antes de tocar nada y cancelación real cuando algo tarda demasiado
 | **Duplicados** | Búsqueda por contenido, etiquetas, nombre, duración o huella acústica opcional (`fpcalc`); movimiento recuperable. |
 | **Herramientas** | Organización Artista/Álbum, listas M3U/M3U8, división CUE directa a Opus, copias de seguridad y restauración. |
 | **CLI** | Todos los flujos anteriores desde la terminal, con `--dry-run`, informes JSON/CSV y configuración persistente. |
+| **Idioma** | Interfaz en español e inglés, con cambio inmediato desde Ajustes; fechas, tamaños, números y plurales se adaptan al idioma. |
 
 ## Descarga e instalación
 
@@ -353,8 +354,8 @@ clippy, tests y frontend.
 - [Proponer una sugerencia](https://github.com/MarioMunPeq/opusmate/issues/new?template=sugerencia.yml)
 - [Abrir una pull request](https://github.com/MarioMunPeq/opusmate/compare)
 
-Los textos visibles para el usuario se mantienen en español y la lógica de
-negocio vive en `opusmate-core`, sin dependencias de Tauri.
+La interfaz está disponible en español e inglés (se cambia en **Ajustes**) y la
+lógica de negocio vive en `opusmate-core`, sin dependencias de Tauri.
 
 ## Licencia y créditos
 

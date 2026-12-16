@@ -2865,7 +2865,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "opusmate-app"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "opusmate-core",
  "serde",
@@ -2882,7 +2882,7 @@ dependencies = [
 
 [[package]]
 name = "opusmate-cli"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "clap",
  "opusmate-core",
@@ -2892,7 +2892,7 @@ dependencies = [
 
 [[package]]
 name = "opusmate-core"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "blake3",
  "criterion",

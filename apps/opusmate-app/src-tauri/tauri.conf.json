@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OpusMate",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "identifier": "com.mariomunpeq.opusmate",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -42,6 +42,8 @@
     ],
     "windows": {
       "nsis": {
+        "languages": ["English", "Spanish"],
+        "displayLanguageSelector": true,
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico"
       }
@@ -52,7 +54,8 @@
       "../../../LICENSE": "LICENSE",
       "../../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
     },
-    "shortDescription": "Conversor y gestor de bibliotecas musicales"
+    "shortDescription": "Music converter and library manager",
+    "longDescription": "OpusMate converts, compares, organizes, and cleans up your local music library: Opus, MP3, AAC, and FLAC conversion, tag and metadata cleanup, watermark detection, cover art management, duplicate detection, and R128 normalization, without overwriting your originals."
   },
   "plugins": {
     "updater": {

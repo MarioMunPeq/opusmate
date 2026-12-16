@@ -106,6 +106,34 @@ Pendiente de prueba manual:
 - Revisar el aviso visual y el progreso en la app de escritorio con una Release
   real; el modo portátil debe abrir el navegador y no descargar nada.
 
+## Interfaz en inglés 0.7.0
+
+| Elemento | Estado | Detalle |
+|---|---|---|
+| Diccionarios | Hecha | `src/locales/es.json` y `en.json` con las mismas 599 claves; español por defecto y detección del idioma del sistema en el primer arranque. |
+| Cambio de idioma | Hecha | Selector Automático / Español / English en Ajustes y en la configuración; se aplica al instante y se guarda con el resto de ajustes. |
+| Mensajes del núcleo | Hecha | `Message { key, params, count }` en `opusmate-core`; errores, avisos, resúmenes de tareas, progreso y vista previa llegan como claves y se traducen en React. |
+| Formato | Hecha | Fechas, números, tamaños y plurales usan `Intl`; los tamaños de la vista previa se envían en bytes y se formatean según el idioma. |
+| Pruebas | Hecha | `npm run lint` comprueba paridad exacta de claves, marcadores de posición y ausencia de texto español en componentes. |
+| Documentación | Hecha | `README.en.md` completo, enlaces cruzados, CHANGELOG 0.7.0, ROADMAP actualizado y versión 0.7.0 en workspace, app, package y Tauri. |
+
+Validación de esta etapa:
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y
+  `cargo test --workspace`: correctos (88 core, 3 cancelación, 1 conversión sin
+  `ffprobe`, 5 CLI y 7 app).
+- `npm run lint` y `npm run build`: correctos; paridad de 599 claves en ambos
+  diccionarios.
+
+Pendiente de prueba manual:
+
+- Recorrer todas las secciones en español e inglés y comprobar que no queda texto
+  sin traducir ni frases mezcladas.
+- Cambiar entre Automático / Español / English sin reiniciar, guardar y reabrir
+  la app para verificar que se conserva el idioma elegido.
+- Arrancar con el sistema en inglés y en otro idioma para comprobar la detección
+  inicial (inglés frente a español).
+
 ## Portado y pendientes
 
 - `rules.example.toml` se conserva en formato compartido. Rust carga patrones de

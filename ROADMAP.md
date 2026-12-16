@@ -1,6 +1,6 @@
 # Roadmap de OpusMate
 
-Estado actual: **v0.6.0** publicada (portable + instalador NSIS con actualizaciones automáticas, Windows 10/11).
+Estado actual: **v0.7.0** publicada (interfaz bilingüe español/inglés, actualizaciones automáticas, Windows 10/11).
 Este documento recoge las ideas y su prioridad. Se actualiza a medida que se avanza.
 
 **Leyenda:** `[x]` hecho · `[ ]` pendiente · 🔥 prioridad alta · 💡 idea a valorar
@@ -12,8 +12,8 @@ Este documento recoge las ideas y su prioridad. Se actualiza a medida que se ava
 | Fase | Objetivo | Versión orientativa |
 |------|----------|---------------------|
 | 1. Difusión y feedback | Que se vea, que lo prueben y recoger fallos | v0.5.x |
-| 2. Comodidad | Actualizaciones automáticas, inglés, mejoras de uso | v0.6 |
-| 3. Funciones inteligentes | Huella acústica, modo vigilancia, perfiles de dispositivo | v0.7 – v0.8 |
+| 2. Comodidad | Actualizaciones automáticas, inglés, mejoras de uso | v0.6 – v0.7 |
+| 3. Funciones inteligentes | Huella acústica, modo vigilancia, perfiles de dispositivo | v0.8 – v0.9 |
 | 4. Calidad y alcance | Tests de interfaz, Linux/macOS, firma del `.exe` | v0.9 – v1.0 |
 
 ---
@@ -35,6 +35,8 @@ Este documento recoge las ideas y su prioridad. Se actualiza a medida que se ava
 - [x] Icono propio de la aplicación
 - [x] Actualizaciones automáticas desde GitHub Releases en la versión instalada
   (la portable solo avisa y enlaza a la Release)
+- [x] Interfaz en español e inglés con cambio de idioma al instante y README en
+  inglés completo
 
 ---
 
@@ -103,9 +105,19 @@ Actualiza release.yml (tauri-action) para generar y subir latest.json y los .sig
 NO hagas commits ni git add.
 ```
 
+### [x] 🔥 Interfaz en español e inglés (v0.7.0)
+
+Hecho: toda la interfaz usa claves de traducción (`es.json` / `en.json`), con
+español por defecto y detección del idioma del sistema en el primer arranque.
+**Ajustes → Idioma** permite elegir Automático, Español o English y el cambio se
+aplica al instante, sin reiniciar. Los mensajes del núcleo (errores, avisos,
+resúmenes de tareas y descripciones de la vista previa) viajan como claves con
+parámetros y se traducen en la interfaz; fechas, tamaños, números y plurales usan
+`Intl`. La configuración antigua sigue siendo compatible y las pruebas
+comprueban que ambos diccionarios tienen exactamente las mismas claves.
+
 ### Otras mejoras de comodidad
 
-- [ ] 🔥 Interfaz en inglés (selector de idioma en Ajustes) y README en inglés completo
 - [ ] Tema claro además del oscuro
 - [ ] Atajos de teclado y paleta de comandos más completa (`Ctrl+K`)
 - [ ] Recordar los ajustes de cada herramienta entre sesiones
@@ -115,7 +127,7 @@ NO hagas commits ni git add.
 
 ---
 
-## Fase 3: Funciones inteligentes (v0.7 – v0.8)
+## Fase 3: Funciones inteligentes (v0.8 – v0.9)
 
 - [ ] 💡 **Identificación por huella acústica** (AcoustID/Chromaprint + MusicBrainz) para etiquetar canciones sin metadatos, con caché local y revisión manual de las dudosas
 - [ ] 💡 **Modo vigilancia**: una carpeta de descargas que se convierte y limpia sola al aparecer archivos nuevos

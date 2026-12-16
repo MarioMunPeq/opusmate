@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::bitrate::{BitrateChoice, BitratePlan, plan_bitrate};
 use crate::error::io_error;
 use crate::formats::{AudioFormat, OutputFormat};
+use crate::message::Message;
 use crate::{CoreError, Result};
 
 #[derive(Debug, Clone)]
@@ -55,6 +56,10 @@ pub struct ConversionResult {
     pub destination: PathBuf,
     pub status: ConversionStatus,
     pub bitrate_kbps: Option<u16>,
+    /// Avisos listos para traducir, por si hay más de uno.
+    #[serde(default)]
+    pub warnings: Vec<Message>,
+    /// Texto en español para la CLI y consumidores antiguos.
     pub warning_es: Option<String>,
 }
 
@@ -101,23 +106,30 @@ pub fn convert_file_with_cancel(
     cancel: Option<&AtomicBool>,
 ) -> Result<ConversionResult> {
     if !options.source.is_file() {
-        return Err(CoreError::InvalidInput(format!(
-            "El archivo de origen no existe: {}",
-            options.source.display()
-        )));
+        return Err(CoreError::Ui(
+            Message::new("error.sourceMissing")
+                .with("path", options.source.display())
+                .es(format!(
+                    "El archivo de origen no existe: {}",
+                    options.source.display()
+                )),
+        ));
     }
     if same_path(&options.source, &options.destination) {
-        return Err(CoreError::InvalidInput(
-            "El archivo de salida no puede ser el mismo que el original.".to_owned(),
+        return Err(CoreError::Ui(
+            Message::new("error.sameSourceDestination")
+                .es("El archivo de salida no puede ser el mismo que el original."),
         ));
     }
     if options.destination.exists() {
+        let text = "Ya existe el archivo de salida; no se sobrescribió.";
         return Ok(ConversionResult {
             source: options.source.clone(),
             destination: options.destination.clone(),
             status: ConversionStatus::Skipped,
             bitrate_kbps: None,
-            warning_es: Some("Ya existe el archivo de salida; no se sobrescribió.".to_owned()),
+            warnings: vec![Message::new("warning.destinationExists").es(text)],
+            warning_es: Some(text.to_owned()),
         });
     }
 
@@ -147,7 +159,7 @@ pub fn convert_file_with_cancel(
         return Ok(planned_result(
             options,
             plan,
-            combine_warnings(source_warning, None),
+            source_warning.into_iter().collect(),
         ));
     }
     // Evita recodificar un Opus cuando la salida no mejora su bitrate.
@@ -156,14 +168,20 @@ pub fn convert_file_with_cancel(
         && AudioFormat::from_path(&options.source) == Some(AudioFormat::Opus)
         && plan.bitrate_kbps >= source_kbps
     {
+        let text = format!(
+            "Ya está en Opus a {source_kbps} kbps; se omite para no recodificar y perder calidad."
+        );
         return Ok(ConversionResult {
             source: options.source.clone(),
             destination: options.destination.clone(),
             status: ConversionStatus::Skipped,
             bitrate_kbps: Some(source_kbps),
-            warning_es: Some(format!(
-                "Ya está en Opus a {source_kbps} kbps; se omite para no recodificar y perder calidad."
-            )),
+            warnings: vec![
+                Message::new("warning.alreadyOpus")
+                    .with("bitrate", source_kbps)
+                    .es(&text),
+            ],
+            warning_es: Some(text),
         });
     }
     if let Some(parent) = options.destination.parent() {
@@ -212,7 +230,13 @@ pub fn convert_file_with_cancel(
     let cover_warning = if options.copy_covers {
         match crate::covers::copy_cover(&options.source, &temp_path) {
             Ok(_) => None,
-            Err(error) => Some(format!("No se pudo copiar la carátula: {error}")),
+            Err(error) => {
+                tracing::warn!(error = %error, "cover copy failed");
+                Some(
+                    Message::new("warning.coverCopyFailed")
+                        .es("No se pudo copiar la carátula; el audio se convirtió sin ella."),
+                )
+            }
         }
     } else {
         None
@@ -224,11 +248,18 @@ pub fn convert_file_with_cancel(
             false,
             false,
         ) {
-            Ok(results) => results
-                .into_iter()
-                .find_map(|result| result.error)
-                .map(|error| format!("No se pudieron limpiar algunas etiquetas: {error}")),
-            Err(error) => Some(format!("No se pudieron limpiar las etiquetas: {error}")),
+            Ok(results) => results.into_iter().find_map(|result| result.error).map(|error| {
+                tracing::warn!(error = %error, "tag cleanup failed");
+                Message::new("warning.cleanupFailed")
+                    .es("No se pudieron limpiar algunas etiquetas; el audio se convirtió igualmente.")
+            }),
+            Err(error) => {
+                tracing::warn!(error = %error, "tag cleanup failed");
+                Some(
+                    Message::new("warning.cleanupFailed")
+                        .es("No se pudieron limpiar las etiquetas; el audio se convirtió igualmente."),
+                )
+            }
         }
     } else {
         None
@@ -236,25 +267,30 @@ pub fn convert_file_with_cancel(
     let normalization_warning = if options.normalize && options.format == OutputFormat::Opus {
         normalize_opus(&temp_path, &options.ffmpeg, options.target_lufs)
             .err()
-            .map(|error| format!("No se pudo normalizar el volumen: {error}"))
+            .map(|error| {
+                tracing::warn!(error = %error, "normalization failed");
+                Message::new("warning.normalizationFailed")
+                    .es("No se pudo normalizar el volumen; el audio se convirtió igualmente.")
+            })
     } else {
         None
     };
     std::fs::rename(&temp_path, &options.destination)
         .map_err(|error| io_error(&options.destination, error))?;
 
+    let mut warnings = plan.warning.clone().into_iter().collect::<Vec<_>>();
+    warnings.extend(source_warning);
+    warnings.extend(cover_warning);
+    warnings.extend(cleanup_warning);
+    warnings.extend(normalization_warning);
+
     Ok(ConversionResult {
         source: options.source.clone(),
         destination: options.destination.clone(),
         status: ConversionStatus::Converted,
         bitrate_kbps: (!options.format.is_lossless()).then_some(plan.bitrate_kbps),
-        warning_es: combine_warnings(
-            combine_warnings(plan.warning_es, source_warning),
-            combine_warnings(
-                combine_warnings(cover_warning, cleanup_warning),
-                normalization_warning,
-            ),
-        ),
+        warning_es: warnings_to_text(&warnings),
+        warnings,
     })
 }
 
@@ -322,14 +358,17 @@ fn normalize_opus(path: &Path, ffmpeg: &Path, target_lufs: f32) -> Result<()> {
 fn planned_result(
     options: &ConversionOptions,
     plan: BitratePlan,
-    warning_es: Option<String>,
+    mut warnings: Vec<Message>,
 ) -> ConversionResult {
+    let mut all = plan.warning.clone().into_iter().collect::<Vec<_>>();
+    all.append(&mut warnings);
     ConversionResult {
         source: options.source.clone(),
         destination: options.destination.clone(),
         status: ConversionStatus::Planned,
         bitrate_kbps: (!options.format.is_lossless()).then_some(plan.bitrate_kbps),
-        warning_es: combine_warnings(plan.warning_es, warning_es),
+        warning_es: warnings_to_text(&all),
+        warnings: all,
     }
 }
 
@@ -356,7 +395,7 @@ fn source_bitrate(
     options: &ConversionOptions,
     known_source_kbps: Option<u16>,
     skip_probe: bool,
-) -> (Option<u16>, Option<String>) {
+) -> (Option<u16>, Option<Message>) {
     if skip_probe {
         return (None, None);
     }
@@ -391,12 +430,17 @@ fn source_bitrate(
     let duration_hint = duration_seconds
         .map(|duration| format!(" Se detectó una duración de {duration:.1} s."))
         .unwrap_or_default();
-    (
-        None,
-        Some(format!(
-            "No se pudo leer el bitrate del original{detail_hint} Se usará la calidad elegida sin compararla con el original.{duration_hint}"
-        )),
-    )
+    let text = format!(
+        "No se pudo leer el bitrate del original{detail_hint} Se usará la calidad elegida sin compararla con el original.{duration_hint}"
+    );
+    let message = duration_seconds
+        .map(|duration| {
+            Message::new("warning.bitrateUnknownWithDuration")
+                .with("seconds", format!("{duration:.1}"))
+                .es(&text)
+        })
+        .unwrap_or_else(|| Message::new("warning.bitrateUnknown").es(&text));
+    (None, Some(message))
 }
 
 /// Lee bitrate y duración con lofty y completa lo que falte con la salida
@@ -541,12 +585,14 @@ fn parse_ffmpeg_media_info(text: &str) -> SourceMedia {
     }
 }
 
-fn combine_warnings(first: Option<String>, second: Option<String>) -> Option<String> {
-    match (first, second) {
-        (Some(first), Some(second)) => Some(format!("{first} {second}")),
-        (Some(warning), None) | (None, Some(warning)) => Some(warning),
-        (None, None) => None,
-    }
+fn warnings_to_text(warnings: &[Message]) -> Option<String> {
+    (!warnings.is_empty()).then(|| {
+        warnings
+            .iter()
+            .map(Message::text)
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {

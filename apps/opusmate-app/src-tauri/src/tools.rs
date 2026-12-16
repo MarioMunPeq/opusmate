@@ -13,6 +13,7 @@ use opusmate_core::covers::{
 use opusmate_core::cue::{CueSplitOptions, load_cue, split_cue};
 use opusmate_core::duplicates::{DuplicateMode, find_duplicates_with_progress, move_duplicate};
 use opusmate_core::formats::{AudioFormat, OutputFormat};
+use opusmate_core::message::Message;
 use opusmate_core::metadata::{
     TextRules, find_incomplete_with_progress, normalize_tags_with_progress, parse_filename,
     rename_from_tags_with_progress,
@@ -32,10 +33,18 @@ use serde_json::{Value, json};
 pub struct ToolChange {
     pub id: String,
     pub path: String,
+    /// Clave estable del campo (`artist`, `filename`, `cover`…).
     pub field: String,
+    /// Etiqueta traducible del campo.
+    pub field_label: Message,
     pub before: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_display: Option<Message>,
     pub after: String,
-    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_display: Option<Message>,
+    /// Descripción del cambio para la vista previa.
+    pub detail: Message,
     pub selected: bool,
     /// Ruta absoluta de destino cuando `after` solo muestra el nombre.
     #[serde(default)]
@@ -45,7 +54,7 @@ pub struct ToolChange {
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolAnalysis {
     pub operation: String,
-    pub summary: String,
+    pub summary: Message,
     pub rows: Vec<ToolChange>,
     pub detail: Value,
 }
@@ -70,7 +79,7 @@ impl ToolUndo {
 }
 
 pub struct ToolApplyFailure {
-    pub message: String,
+    pub message: Box<Message>,
     pub undo: ToolUndo,
 }
 
@@ -80,7 +89,7 @@ pub fn analyze_with_progress(
     options: &Value,
     progress: &dyn opusmate_core::progress::ProgressSink,
 ) -> Result<ToolAnalysis> {
-    progress.stage("Preparando análisis…");
+    progress.stage("progress.preparingAnalysis");
     match operation {
         "compare" => analyze_compare(paths, options),
         "watermarks" => analyze_watermarks(paths, options, progress),
@@ -123,7 +132,10 @@ pub fn apply_with_progress(
         .collect::<Vec<_>>();
     if selected.is_empty() {
         return Err(ToolApplyFailure {
-            message: "Selecciona al menos un elemento para aplicar.".to_owned(),
+            message: Box::new(
+                Message::new("error.nothingSelected")
+                    .es("Selecciona al menos un elemento para aplicar."),
+            ),
             undo: ToolUndo::default(),
         });
     }
@@ -132,12 +144,12 @@ pub fn apply_with_progress(
     if operation_needs_backup(operation) {
         let paths = unique_paths(&selected);
         let destination = option_path(options, "backupDirectory");
-        progress.stage("Creando copia de seguridad…");
+        progress.stage("progress.creatingBackup");
         match create_backup_with_progress(&paths, destination.as_deref(), operation, progress) {
             Ok(backup) => undo.backup = Some(backup),
             Err(error) => {
                 return Err(ToolApplyFailure {
-                    message: error.to_string(),
+                    message: Box::new(error.to_message()),
                     undo,
                 });
             }
@@ -147,7 +159,7 @@ pub fn apply_with_progress(
     match apply_inner(operation, &selected, options, &mut undo, progress) {
         Ok(result) => Ok((result, undo)),
         Err(error) => Err(ToolApplyFailure {
-            message: error.to_string(),
+            message: Box::new(error.to_message()),
             undo,
         }),
     }
@@ -217,7 +229,7 @@ fn apply_tag_changes(
     let mut updates_by_path = std::collections::BTreeMap::<PathBuf, TagUpdates>::new();
     let mut filename_changes = Vec::new();
     for change in changes {
-        if change.field == "nombre de archivo" {
+        if change.field == "filename" {
             filename_changes.push(change);
             continue;
         }
@@ -454,7 +466,7 @@ fn apply_organize(
     let destination = option_path(options, "destination").ok_or_else(|| {
         CoreError::InvalidInput("Elige la carpeta de destino para organizar.".to_owned())
     })?;
-    progress.stage("Organizando archivos…");
+    progress.stage("progress.organizingFiles");
     let results = organize_files_with_progress(
         &OrganizeOptions {
             paths,
@@ -692,29 +704,44 @@ fn analyze_compare(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> {
     let ffmpeg = option_path(options, "ffmpeg");
     let comparison = compare_audio_files(&original, &converted, ffmpeg.as_deref())?;
     let summary = comparison_summary(&comparison);
+    let original_row = {
+        let mut row = change(
+            "original",
+            &original,
+            "file",
+            "",
+            "",
+            Message::new("detail.file.original").es("Archivo original"),
+            false,
+        );
+        row.after_display = Some(
+            Message::new("value.size")
+                .with("bytes", comparison.original_bytes)
+                .es(format_size(comparison.original_bytes)),
+        );
+        row
+    };
+    let converted_row = {
+        let mut row = change(
+            "converted",
+            &converted,
+            "file",
+            "",
+            "",
+            Message::new("detail.file.converted").es("Archivo convertido"),
+            false,
+        );
+        row.after_display = Some(
+            Message::new("value.size")
+                .with("bytes", comparison.converted_bytes)
+                .es(format_size(comparison.converted_bytes)),
+        );
+        row
+    };
     Ok(ToolAnalysis {
         operation: "compare".to_owned(),
         summary,
-        rows: vec![
-            change(
-                "original",
-                &original,
-                "archivo",
-                "",
-                &format_size(comparison.original_bytes),
-                "Archivo original",
-                false,
-            ),
-            change(
-                "converted",
-                &converted,
-                "archivo",
-                "",
-                &format_size(comparison.converted_bytes),
-                "Archivo convertido",
-                false,
-            ),
-        ],
+        rows: vec![original_row, converted_row],
         detail: to_value(comparison)?,
     })
 }
@@ -729,7 +756,7 @@ fn analyze_watermarks(
         .transpose()?
         .unwrap_or_default();
     let include_filenames = option_bool(options, "includeFilenames", true);
-    progress.stage("Leyendo etiquetas…");
+    progress.stage("progress.readingTags");
     let hits = detect_watermarks_with_progress(paths, &rules, include_filenames, progress)?;
     let mut used = std::collections::HashSet::new();
     let mut rows = Vec::with_capacity(hits.len());
@@ -757,14 +784,16 @@ fn analyze_watermarks(
                 }
             }
             let detail = if collision {
-                "Ya existe ese nombre: se añadirá un sufijo seguro para no sobrescribir."
+                Message::new("detail.watermark.collision")
+                    .es("Ya existe ese nombre: se añadirá un sufijo seguro para no sobrescribir.")
             } else {
-                "Se renombrará el archivo con el nombre limpio."
+                Message::new("detail.watermark.rename")
+                    .es("Se renombrará el archivo con el nombre limpio.")
             };
             let mut row = change(
                 &index.to_string(),
                 &hit.path,
-                &hit.field,
+                "filename",
                 &before,
                 &after,
                 detail,
@@ -780,9 +809,10 @@ fn analyze_watermarks(
                 clean_text(&hit.text, &rules)?
             };
             let detail = if repeated {
-                "Se eliminará el texto repetido en este campo libre."
+                Message::new("detail.watermark.repeated")
+                    .es("Se eliminará el texto repetido en este campo libre.")
             } else {
-                hit.reason.as_str()
+                Message::new("detail.watermark.pattern").es(&hit.reason)
             };
             rows.push(change(
                 &index.to_string(),
@@ -796,15 +826,24 @@ fn analyze_watermarks(
         }
     }
     let summary = if suffixed > 0 {
-        format!(
-            "{} marca(s) detectada(s); {renamed} nombre(s) se limpiarán y {suffixed} recibirán un sufijo para evitar colisiones.",
-            rows.len()
-        )
+        Message::new("analysis.watermarks.withSuffixes")
+            .with("marks", rows.len())
+            .with("renamed", renamed)
+            .with("suffixed", suffixed)
+            .counted(rows.len() as u64)
+            .es(format!(
+                "{} marca(s) detectada(s); {renamed} nombre(s) se limpiarán y {suffixed} recibirán un sufijo para evitar colisiones.",
+                rows.len()
+            ))
     } else {
-        format!(
-            "{} marca(s) detectada(s); {renamed} nombre(s) de archivo se limpiarán.",
-            rows.len()
-        )
+        Message::new("analysis.watermarks")
+            .with("marks", rows.len())
+            .with("renamed", renamed)
+            .counted(rows.len() as u64)
+            .es(format!(
+                "{} marca(s) detectada(s); {renamed} nombre(s) de archivo se limpiarán.",
+                rows.len()
+            ))
     };
     Ok(ToolAnalysis {
         operation: "watermarks".to_owned(),
@@ -860,7 +899,7 @@ fn analyze_metadata_normalize(
 ) -> Result<ToolAnalysis> {
     let rules = text_rules(options)?;
     let fields = option_strings(options, "fields", &["title", "artist", "album", "genre"]);
-    progress.stage("Leyendo etiquetas…");
+    progress.stage("progress.readingTags");
     let changes = normalize_tags_with_progress(paths, &fields, &rules, true, progress)?;
     let rows = changes
         .into_iter()
@@ -872,14 +911,18 @@ fn analyze_metadata_normalize(
                 &item.field,
                 &item.before,
                 &item.after,
-                "Normalizar texto",
+                Message::new("detail.metadata.normalize").es("Normalizar texto"),
                 true,
             )
         })
         .collect::<Vec<_>>();
     Ok(ToolAnalysis {
         operation: "metadata-normalize".to_owned(),
-        summary: format!("{} cambio(s) de metadatos.", rows.len()),
+        summary: counted_summary(
+            "analysis.metadata.normalize",
+            rows.len(),
+            "cambio(s) de metadatos",
+        ),
         rows,
         detail: Value::Null,
     })
@@ -891,7 +934,7 @@ fn analyze_metadata_incomplete(
     progress: &dyn opusmate_core::progress::ProgressSink,
 ) -> Result<ToolAnalysis> {
     let required = option_strings(options, "fields", &["artist", "title", "album"]);
-    progress.stage("Leyendo etiquetas…");
+    progress.stage("progress.readingTags");
     let incomplete = find_incomplete_with_progress(paths, &required, progress)?;
     let rows = incomplete
         .into_iter()
@@ -907,7 +950,7 @@ fn analyze_metadata_incomplete(
                         &field,
                         "",
                         "",
-                        "Falta este campo",
+                        Message::new("detail.metadata.missingField").es("Falta este campo"),
                         false,
                     )
                 })
@@ -915,7 +958,11 @@ fn analyze_metadata_incomplete(
         .collect::<Vec<_>>();
     Ok(ToolAnalysis {
         operation: "metadata-incomplete".to_owned(),
-        summary: format!("{} campo(s) incompleto(s).", rows.len()),
+        summary: counted_summary(
+            "analysis.metadata.incomplete",
+            rows.len(),
+            "campo(s) incompleto(s)",
+        ),
         rows,
         detail: Value::Null,
     })
@@ -935,7 +982,7 @@ fn analyze_metadata_prune(
     } else {
         fields
     };
-    progress.stage("Leyendo etiquetas…");
+    progress.stage("progress.readingTags");
     let mut rows = Vec::new();
     for (path_index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
@@ -944,21 +991,27 @@ fn analyze_metadata_prune(
         for field in &removable {
             let before = first_value(&tags, field);
             if !before.is_empty() {
-                rows.push(change(
+                let mut row = change(
                     &format!("{path_index}-{field}"),
                     path,
                     field,
                     before,
                     "",
-                    "Eliminar campo no deseado",
+                    Message::new("detail.metadata.remove").es("Eliminar campo no deseado"),
                     true,
-                ));
+                );
+                row.after_display = Some(Message::new("value.willBeRemoved").es("Se eliminará"));
+                rows.push(row);
             }
         }
     }
     Ok(ToolAnalysis {
         operation: "metadata-prune".to_owned(),
-        summary: format!("{} campo(s) se podrían eliminar.", rows.len()),
+        summary: counted_summary(
+            "analysis.metadata.prune",
+            rows.len(),
+            "campo(s) se podrían eliminar",
+        ),
         rows,
         detail: Value::Null,
     })
@@ -971,7 +1024,7 @@ fn analyze_metadata_autofill(
 ) -> Result<ToolAnalysis> {
     let template = option_text(options, "template", "{track:02} - {artist} - {title}");
     let overwrite = option_bool(options, "overwrite", false);
-    progress.stage("Leyendo etiquetas…");
+    progress.stage("progress.readingTags");
     let mut rows = Vec::new();
     for (path_index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
@@ -988,7 +1041,7 @@ fn analyze_metadata_autofill(
                     &field,
                     before,
                     &after,
-                    "Completar desde el nombre",
+                    Message::new("detail.metadata.autofill").es("Completar desde el nombre"),
                     true,
                 ));
             }
@@ -996,7 +1049,11 @@ fn analyze_metadata_autofill(
     }
     Ok(ToolAnalysis {
         operation: "metadata-autofill".to_owned(),
-        summary: format!("{} campo(s) se pueden completar.", rows.len()),
+        summary: counted_summary(
+            "analysis.metadata.autofill",
+            rows.len(),
+            "campo(s) se pueden completar",
+        ),
         rows,
         detail: Value::Null,
     })
@@ -1008,17 +1065,25 @@ fn analyze_metadata_rename(
     progress: &dyn opusmate_core::progress::ProgressSink,
 ) -> Result<ToolAnalysis> {
     let template = option_text(options, "template", "{artist} - {title}");
-    progress.stage("Leyendo etiquetas…");
+    progress.stage("progress.readingTags");
     let results = rename_from_tags_with_progress(paths, &template, true, progress)?;
     let rows = results
         .into_iter()
         .enumerate()
         .filter(|(_, result)| result.changed || result.error.is_some())
         .map(|(index, result)| {
+            let detail = match result.error.as_deref() {
+                Some(error) => Message::new("detail.metadata.renameError")
+                    .with("detail", error)
+                    .es(error),
+                None => {
+                    Message::new("detail.metadata.renameTemplate").es("Renombrar según plantilla")
+                }
+            };
             let mut row = change(
                 &index.to_string(),
                 &result.source,
-                "nombre",
+                "filename",
                 &result
                     .source
                     .file_name()
@@ -1029,10 +1094,7 @@ fn analyze_metadata_rename(
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy(),
-                result
-                    .error
-                    .as_deref()
-                    .unwrap_or("Renombrar según plantilla"),
+                detail,
                 result.changed,
             );
             row.target = Some(opusmate_core::paths::to_display(&result.destination));
@@ -1041,9 +1103,10 @@ fn analyze_metadata_rename(
         .collect::<Vec<_>>();
     Ok(ToolAnalysis {
         operation: "metadata-rename".to_owned(),
-        summary: format!(
-            "{} archivo(s) cambiarían de nombre.",
-            rows.iter().filter(|row| row.selected).count()
+        summary: counted_summary(
+            "analysis.metadata.rename",
+            rows.iter().filter(|row| row.selected).count(),
+            "archivo(s) cambiarían de nombre",
         ),
         rows,
         detail: Value::Null,
@@ -1062,7 +1125,7 @@ fn analyze_metadata_edit(
             "Escribe el valor que quieres aplicar al campo.".to_owned(),
         ));
     }
-    progress.stage("Leyendo etiquetas…");
+    progress.stage("progress.readingTags");
     let mut rows = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
@@ -1076,14 +1139,18 @@ fn analyze_metadata_edit(
                 &field,
                 before,
                 &after,
-                "Editar metadatos",
+                Message::new("detail.metadata.edit").es("Editar metadatos"),
                 true,
             ));
         }
     }
     Ok(ToolAnalysis {
         operation: "metadata-edit".to_owned(),
-        summary: format!("{} archivo(s) cambiarían.", rows.len()),
+        summary: counted_summary(
+            "analysis.metadata.edit",
+            rows.len(),
+            "archivo(s) cambiarían",
+        ),
         rows,
         detail: Value::Null,
     })
@@ -1101,34 +1168,36 @@ fn analyze_duplicates(
         .unwrap_or(2.0);
     let fpcalc = option_path(options, "fpcalc");
     progress.stage(match mode {
-        DuplicateMode::Hash => "Calculando hashes…",
-        DuplicateMode::Tags => "Leyendo etiquetas…",
-        DuplicateMode::Duration | DuplicateMode::Fingerprint => "Analizando audio…",
-        DuplicateMode::Name => "Comparando nombres…",
+        DuplicateMode::Hash => "progress.hashing",
+        DuplicateMode::Tags => "progress.readingTags",
+        DuplicateMode::Duration | DuplicateMode::Fingerprint => "progress.analyzingAudio",
+        DuplicateMode::Name => "progress.comparingNames",
     });
     let groups =
         find_duplicates_with_progress(paths, mode, tolerance, fpcalc.as_deref(), progress)?;
     let mut rows = Vec::new();
     for (group_index, group) in groups.iter().enumerate() {
         for (path_index, path) in group.paths.iter().enumerate() {
-            rows.push(change(
+            let mut row = change(
                 &format!("{group_index}-{path_index}"),
                 path,
-                "duplicado",
+                "duplicate",
                 &group.key,
-                if path_index == 0 {
-                    "Conservar"
-                } else {
-                    "Mover a recuperables"
-                },
-                "Grupo duplicado",
+                "",
+                Message::new("detail.duplicate.group").es("Grupo duplicado"),
                 path_index > 0,
-            ));
+            );
+            row.after_display = Some(if path_index == 0 {
+                Message::new("value.keep").es("Conservar")
+            } else {
+                Message::new("value.moveToRecoverable").es("Mover a recuperables")
+            });
+            rows.push(row);
         }
     }
     Ok(ToolAnalysis {
         operation: "duplicates".to_owned(),
-        summary: format!("{} grupo(s) duplicados.", groups.len()),
+        summary: counted_summary("analysis.duplicates", groups.len(), "grupo(s) duplicados"),
         rows,
         detail: json!({ "groups": groups }),
     })
@@ -1138,26 +1207,34 @@ fn analyze_missing_covers(
     paths: &[PathBuf],
     progress: &dyn opusmate_core::progress::ProgressSink,
 ) -> Result<ToolAnalysis> {
-    progress.stage("Leyendo carátulas…");
+    progress.stage("progress.readingCovers");
     let missing = find_missing_covers_with_progress(paths, progress)?;
     let rows = missing
         .into_iter()
         .enumerate()
         .map(|(index, item)| {
-            change(
+            let mut row = change(
                 &index.to_string(),
                 &item.audio,
-                "carátula",
-                "Ausente",
-                "Buscar en MusicBrainz",
-                "No hay carátula embebida",
+                "cover",
+                "",
+                "",
+                Message::new("detail.cover.missing").es("No hay carátula embebida"),
                 true,
-            )
+            );
+            row.before_display = Some(Message::new("value.absent").es("Ausente"));
+            row.after_display =
+                Some(Message::new("value.searchMusicBrainz").es("Buscar en MusicBrainz"));
+            row
         })
         .collect::<Vec<_>>();
     Ok(ToolAnalysis {
         operation: "covers-missing".to_owned(),
-        summary: format!("{} pista(s) sin carátula.", rows.len()),
+        summary: counted_summary(
+            "analysis.covers.missing",
+            rows.len(),
+            "pista(s) sin carátula",
+        ),
         rows,
         detail: Value::Null,
     })
@@ -1168,46 +1245,51 @@ fn analyze_cover_operation(
     paths: &[PathBuf],
     progress: &dyn opusmate_core::progress::ProgressSink,
 ) -> Result<ToolAnalysis> {
-    progress.stage("Leyendo carátulas…");
+    progress.stage("progress.readingCovers");
     let mut rows = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
         progress.update(index, paths.len(), path);
         let snapshot = read_tag_snapshot(path)?;
         let (before, after, detail) = match operation {
-            "covers-remove" if snapshot.has_cover => ("Presente", "Quitar", "Eliminar carátula"),
-            "covers-extract" if snapshot.has_cover => {
-                ("Presente", "Extraer imagen", "Guardar junto al archivo")
-            }
+            "covers-remove" if snapshot.has_cover => (
+                Message::new("value.present").es("Presente"),
+                Message::new("value.removeCover").es("Quitar"),
+                Message::new("detail.cover.remove").es("Eliminar carátula"),
+            ),
+            "covers-extract" if snapshot.has_cover => (
+                Message::new("value.present").es("Presente"),
+                Message::new("value.extractImage").es("Extraer imagen"),
+                Message::new("detail.cover.extract").es("Guardar junto al archivo"),
+            ),
             "covers-fetch" if !snapshot.has_cover => (
-                "Ausente",
-                "Buscar online",
-                "MusicBrainz + Cover Art Archive",
+                Message::new("value.absent").es("Ausente"),
+                Message::new("value.searchOnline").es("Buscar online"),
+                Message::new("detail.cover.fetch").es("MusicBrainz + Cover Art Archive"),
             ),
             "covers-embed" => (
                 if snapshot.has_cover {
-                    "Carátula presente"
+                    Message::new("value.coverPresent").es("Carátula presente")
                 } else {
-                    "Sin carátula"
+                    Message::new("value.noCover").es("Sin carátula")
                 },
-                "Insertar imagen",
-                "Reemplazar o añadir la imagen seleccionada",
+                Message::new("value.insertImage").es("Insertar imagen"),
+                Message::new("detail.cover.embed").es("Reemplazar o añadir la imagen seleccionada"),
             ),
             _ => continue,
         };
-        rows.push(change(
-            &index.to_string(),
-            path,
-            "carátula",
-            before,
-            after,
-            detail,
-            true,
-        ));
+        let mut row = change(&index.to_string(), path, "cover", "", "", detail, true);
+        row.before_display = Some(before);
+        row.after_display = Some(after);
+        rows.push(row);
     }
     Ok(ToolAnalysis {
         operation: operation.to_owned(),
-        summary: format!("{} pista(s) seleccionada(s).", rows.len()),
+        summary: counted_summary(
+            "analysis.covers.selected",
+            rows.len(),
+            "pista(s) seleccionada(s)",
+        ),
         rows,
         detail: Value::Null,
     })
@@ -1227,7 +1309,7 @@ fn analyze_cover_resize(options: &Value) -> Result<ToolAnalysis> {
     let row = change(
         "resize",
         &source,
-        "imagen",
+        "image",
         &format!(
             "{} × {}",
             result.original_dimensions.0, result.original_dimensions.1
@@ -1236,12 +1318,14 @@ fn analyze_cover_resize(options: &Value) -> Result<ToolAnalysis> {
             "{} × {}",
             result.output_dimensions.0, result.output_dimensions.1
         ),
-        &format!("Guardar en {}", result.destination.display()),
+        Message::new("detail.cover.resize")
+            .with("path", result.destination.display())
+            .es(format!("Guardar en {}", result.destination.display())),
         true,
     );
     Ok(ToolAnalysis {
         operation: "covers-resize".to_owned(),
-        summary: "Redimensionado listo para aplicar.".to_owned(),
+        summary: Message::new("analysis.covers.resize").es("Redimensionado listo para aplicar."),
         rows: vec![row],
         detail: Value::Null,
     })
@@ -1256,7 +1340,7 @@ fn analyze_organize(
         CoreError::InvalidInput("Elige la carpeta de destino para organizar.".to_owned())
     })?;
     let template = option_text(options, "template", "{artist}/{album}/{track} - {title}");
-    progress.stage("Leyendo etiquetas…");
+    progress.stage("progress.readingTags");
     let results = organize_files_with_progress(
         &OrganizeOptions {
             paths: paths.to_vec(),
@@ -1272,10 +1356,16 @@ fn analyze_organize(
         .into_iter()
         .enumerate()
         .map(|(index, result)| {
+            let detail = match result.error.as_deref() {
+                Some(error) => Message::new("detail.organize.error")
+                    .with("detail", error)
+                    .es(error),
+                None => Message::new("detail.organize.plan").es("Organizar por artista y álbum"),
+            };
             let mut row = change(
                 &index.to_string(),
                 &result.source,
-                "nombre",
+                "filename",
                 &result
                     .source
                     .file_name()
@@ -1287,10 +1377,7 @@ fn analyze_organize(
                     .and_then(Path::file_name)
                     .unwrap_or_default()
                     .to_string_lossy(),
-                result
-                    .error
-                    .as_deref()
-                    .unwrap_or("Organizar por artista y álbum"),
+                detail,
                 result.error.is_none(),
             );
             row.target = result
@@ -1302,7 +1389,7 @@ fn analyze_organize(
         .collect::<Vec<_>>();
     Ok(ToolAnalysis {
         operation: "organize".to_owned(),
-        summary: format!("{} destino(s) propuesto(s).", rows.len()),
+        summary: counted_summary("analysis.organize", rows.len(), "destino(s) propuesto(s)"),
         rows,
         detail: Value::Null,
     })
@@ -1314,7 +1401,13 @@ fn analyze_playlist(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> 
     let output = option_path(options, "output").unwrap_or_default();
     Ok(ToolAnalysis {
         operation: "playlist".to_owned(),
-        summary: format!("Lista M3U con {} pista(s) lista para guardar.", paths.len()),
+        summary: Message::new("analysis.playlist")
+            .with("count", paths.len())
+            .counted(paths.len() as u64)
+            .es(format!(
+                "Lista M3U con {} pista(s) lista para guardar.",
+                paths.len()
+            )),
         rows: paths
             .iter()
             .enumerate()
@@ -1325,7 +1418,7 @@ fn analyze_playlist(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> 
                     "playlist",
                     "",
                     &path.file_name().unwrap_or_default().to_string_lossy(),
-                    "Pista de la lista",
+                    Message::new("detail.playlist.track").es("Pista de la lista"),
                     true,
                 )
             })
@@ -1342,24 +1435,39 @@ fn analyze_cue(options: &Value) -> Result<ToolAnalysis> {
         .tracks
         .iter()
         .map(|track| {
-            change(
+            let mut row = change(
                 &track.number.to_string(),
                 &path,
-                &format!("Pista {:02}", track.number),
+                "track",
                 "",
                 &track.title,
-                &format!("{} · {:.2} s", track.performer, track.start_seconds()),
+                Message::new("detail.cue.track")
+                    .with("performer", &track.performer)
+                    .with("seconds", format!("{:.2}", track.start_seconds()))
+                    .es(format!(
+                        "{} · {:.2} s",
+                        track.performer,
+                        track.start_seconds()
+                    )),
                 true,
-            )
+            );
+            row.field_label = Message::new("field.trackNumber")
+                .with("number", track.number)
+                .es(format!("Pista {:02}", track.number));
+            row
         })
         .collect::<Vec<_>>();
     let track_count = rows.len();
     Ok(ToolAnalysis {
         operation: "cue".to_owned(),
-        summary: format!(
-            "Álbum «{}»: {track_count} pista(s) detectada(s).",
-            sheet.album
-        ),
+        summary: Message::new("analysis.cue")
+            .with("album", &sheet.album)
+            .with("count", track_count)
+            .counted(track_count as u64)
+            .es(format!(
+                "Álbum «{}»: {track_count} pista(s) detectada(s).",
+                sheet.album
+            )),
         rows,
         detail: json!({
             "cuePath": path,
@@ -1376,39 +1484,57 @@ fn analyze_corrupt(
     progress: &dyn opusmate_core::progress::ProgressSink,
 ) -> Result<ToolAnalysis> {
     let ffmpeg = option_path(options, "ffmpeg");
-    progress.stage("Analizando audio…");
+    progress.stage("progress.analyzingAudio");
     let mut rows = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
         progress.update(index, paths.len(), path);
         match analyze_audio(path, ffmpeg.as_deref()) {
-            Ok(analysis) => rows.push(change(
-                &index.to_string(),
-                path,
-                "estado",
-                "",
-                "Legible",
-                &format!(
-                    "{} s · {} Hz",
-                    analysis.duration_seconds, analysis.sample_rate
-                ),
-                false,
-            )),
-            Err(error) => rows.push(change(
-                &index.to_string(),
-                path,
-                "estado",
-                "",
-                "Posible archivo dañado",
-                &error.to_string(),
-                true,
-            )),
+            Ok(analysis) => {
+                let mut row = change(
+                    &index.to_string(),
+                    path,
+                    "status",
+                    "",
+                    "",
+                    Message::new("detail.corrupt.readable")
+                        .with("seconds", format!("{:.1}", analysis.duration_seconds))
+                        .with("rate", analysis.sample_rate)
+                        .es(format!(
+                            "{} s · {} Hz",
+                            analysis.duration_seconds, analysis.sample_rate
+                        )),
+                    false,
+                );
+                row.after_display = Some(Message::new("value.readable").es("Legible"));
+                rows.push(row);
+            }
+            Err(error) => {
+                let mut row = change(
+                    &index.to_string(),
+                    path,
+                    "status",
+                    "",
+                    "",
+                    Message::new("detail.corrupt.error")
+                        .with("detail", error.to_string())
+                        .es(error.to_string()),
+                    true,
+                );
+                row.after_display =
+                    Some(Message::new("value.possiblyDamaged").es("Posible archivo dañado"));
+                rows.push(row);
+            }
         }
     }
     let corrupt = rows.iter().filter(|row| row.selected).count();
     Ok(ToolAnalysis {
         operation: "corrupt".to_owned(),
-        summary: format!("{corrupt} archivo(s) no pudieron analizarse."),
+        summary: counted_summary(
+            "analysis.corrupt",
+            corrupt,
+            "archivo(s) no pudieron analizarse",
+        ),
         rows,
         detail: Value::Null,
     })
@@ -1424,33 +1550,45 @@ fn analyze_fake_lossless(
         .and_then(Value::as_u64)
         .unwrap_or(16_000) as u32;
     let ffmpeg = option_path(options, "ffmpeg");
-    progress.stage("Analizando espectro…");
+    progress.stage("progress.analyzingSpectrum");
     let mut rows = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
         progress.update(index, paths.len(), path);
         let result = detect_fake_lossless(path, threshold, ffmpeg.as_deref())?;
-        rows.push(change(
+        let mut row = change(
             &index.to_string(),
             path,
-            "espectro",
+            "spectrum",
             "",
-            if result.suspected {
-                "Posible falso lossless"
-            } else {
-                "Sin indicios"
-            },
-            &format!(
-                "Frecuencia significativa: {:.0} Hz · umbral: {} Hz",
-                result.highest_significant_frequency_hz, result.threshold_hz
-            ),
+            "",
+            Message::new("detail.fakeLossless")
+                .with(
+                    "frequency",
+                    format!("{:.0}", result.highest_significant_frequency_hz),
+                )
+                .with("threshold", result.threshold_hz)
+                .es(format!(
+                    "Frecuencia significativa: {:.0} Hz · umbral: {} Hz",
+                    result.highest_significant_frequency_hz, result.threshold_hz
+                )),
             result.suspected,
-        ));
+        );
+        row.after_display = Some(if result.suspected {
+            Message::new("value.possiblyFakeLossless").es("Posible falso lossless")
+        } else {
+            Message::new("value.noIndication").es("Sin indicios")
+        });
+        rows.push(row);
     }
     let suspected = rows.iter().filter(|row| row.selected).count();
     Ok(ToolAnalysis {
         operation: "fake-lossless".to_owned(),
-        summary: format!("{suspected} posible(s) falso(s) lossless."),
+        summary: counted_summary(
+            "analysis.fakeLossless",
+            suspected,
+            "posible(s) falso(s) lossless",
+        ),
         rows,
         detail: Value::Null,
     })
@@ -1465,7 +1603,7 @@ fn analyze_r128(
         .get("targetLufs")
         .and_then(Value::as_f64)
         .unwrap_or(-18.0);
-    progress.stage("Midiendo loudness…");
+    progress.stage("progress.measuringLoudness");
     let mut rows = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
@@ -1476,17 +1614,23 @@ fn analyze_r128(
             rows.push(change(
                 &index.to_string(),
                 path,
-                "ganancia R128",
+                "r128",
                 &format!("{measured:.1} LUFS"),
                 &format!("{gain:+.1} dB"),
-                &format!("Objetivo {target:.1} LUFS"),
+                Message::new("detail.r128.target")
+                    .with("target", format!("{target:.1}"))
+                    .es(format!("Objetivo {target:.1} LUFS")),
                 AudioFormat::from_path(path).is_some_and(|format| format == AudioFormat::Opus),
             ));
         }
     }
     Ok(ToolAnalysis {
         operation: "normalize-r128".to_owned(),
-        summary: format!("{} archivo(s) con medición LUFS disponible.", rows.len()),
+        summary: counted_summary(
+            "analysis.r128",
+            rows.len(),
+            "archivo(s) con medición LUFS disponible",
+        ),
         rows,
         detail: Value::Null,
     })
@@ -1514,13 +1658,16 @@ fn analyze_convert(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> {
             let mut row = change(
                 &index.to_string(),
                 path,
-                "conversión",
+                "conversion",
                 "",
                 &destination
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy(),
-                &format!("{format:?} · {bitrate} kbps"),
+                Message::new("detail.convert")
+                    .with("format", format!("{format:?}"))
+                    .with("bitrate", bitrate)
+                    .es(format!("{format:?} · {bitrate} kbps")),
                 true,
             );
             row.target = Some(opusmate_core::paths::to_display(&destination));
@@ -1529,7 +1676,7 @@ fn analyze_convert(paths: &[PathBuf], options: &Value) -> Result<ToolAnalysis> {
         .collect::<Vec<_>>();
     Ok(ToolAnalysis {
         operation: "convert".to_owned(),
-        summary: format!("{} conversión(es) preparadas.", rows.len()),
+        summary: counted_summary("analysis.convert", rows.len(), "conversión(es) preparadas"),
         rows,
         detail: json!({ "format": format }),
     })
@@ -1540,7 +1687,7 @@ fn analyze_report(
     options: &Value,
     progress: &dyn opusmate_core::progress::ProgressSink,
 ) -> Result<ToolAnalysis> {
-    progress.stage("Recopilando datos…");
+    progress.stage("progress.collectingData");
     let rows = paths
         .iter()
         .enumerate()
@@ -1556,17 +1703,17 @@ fn analyze_report(
             Ok(change(
                 &index.to_string(),
                 path,
-                "informe",
+                "report",
                 "",
                 &metadata.len().to_string(),
-                "Metadatos básicos del archivo",
+                Message::new("detail.report.metadata").es("Metadatos básicos del archivo"),
                 true,
             ))
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(ToolAnalysis {
         operation: "report".to_owned(),
-        summary: format!("Informe preparado para {} archivo(s).", rows.len()),
+        summary: counted_summary("analysis.report", rows.len(), "archivo(s)"),
         rows,
         detail: json!({
             "output": option_text(options, "output", ""),
@@ -1647,28 +1794,76 @@ fn change(
     field: &str,
     before: &str,
     after: &str,
-    detail: &str,
+    detail: Message,
     selected: bool,
 ) -> ToolChange {
     ToolChange {
         id: id.to_owned(),
         path: opusmate_core::paths::to_display(path),
         field: field.to_owned(),
+        field_label: field_label(field),
         before: before.to_owned(),
+        before_display: None,
         after: after.to_owned(),
-        detail: detail.to_owned(),
+        after_display: None,
+        detail,
         selected,
         target: None,
     }
 }
 
-fn comparison_summary(comparison: &Comparison) -> String {
+/// Etiqueta traducible de un campo. `field` sigue siendo la clave técnica que
+/// usa la lógica de aplicación (por ejemplo la etiqueta real que se escribe).
+fn field_label(field: &str) -> Message {
+    let (key, fallback) = match field {
+        "filename" | "nombre de archivo" | "nombre" => ("field.filename", "Nombre de archivo"),
+        "file" | "archivo" => ("field.file", "Archivo"),
+        "artist" => ("field.artist", "Artista"),
+        "albumartist" => ("field.albumArtist", "Artista del álbum"),
+        "title" => ("field.title", "Título"),
+        "album" => ("field.album", "Álbum"),
+        "genre" => ("field.genre", "Género"),
+        "comment" => ("field.comment", "Comentario"),
+        "track" => ("field.track", "Pista"),
+        "year" | "date" => ("field.year", "Año"),
+        "composer" => ("field.composer", "Compositor"),
+        "cover" | "carátula" => ("field.cover", "Carátula"),
+        "image" | "imagen" => ("field.image", "Imagen"),
+        "duplicate" | "duplicado" => ("field.duplicate", "Duplicado"),
+        "status" | "estado" => ("field.status", "Estado"),
+        "spectrum" | "espectro" => ("field.spectrum", "Espectro"),
+        "r128" | "ganancia R128" => ("field.r128", "Ganancia R128"),
+        "conversion" | "conversión" => ("field.conversion", "Conversión"),
+        "report" | "informe" => ("field.report", "Informe"),
+        "playlist" => ("field.playlist", "Pista de la lista"),
+        other => {
+            return Message::new("field.custom")
+                .with("name", other)
+                .es(other.to_owned());
+        }
+    };
+    Message::new(key).es(fallback)
+}
+
+/// Resumen plural: la clave la traduce el frontend con `Intl.PluralRules`.
+fn counted_summary(key: &str, count: usize, noun_es: &str) -> Message {
+    Message::new(key)
+        .with("count", count)
+        .counted(count as u64)
+        .es(format!("{count} {noun_es}."))
+}
+
+fn comparison_summary(comparison: &Comparison) -> Message {
     match comparison.reduction_percent {
-        Some(percent) => format!(
-            "{} menos ({percent:.1} %)",
-            format_size(comparison.saved_bytes.unsigned_abs())
-        ),
-        None => "No se pudo calcular el porcentaje de ahorro.".to_owned(),
+        Some(percent) => Message::new("analysis.compare.reduction")
+            .with("size", comparison.saved_bytes.unsigned_abs())
+            .with("percent", format!("{percent:.1}"))
+            .es(format!(
+                "{} menos ({percent:.1} %)",
+                format_size(comparison.saved_bytes.unsigned_abs())
+            )),
+        None => Message::new("analysis.compare.unknownSaving")
+            .es("No se pudo calcular el porcentaje de ahorro."),
     }
 }
 
@@ -1770,14 +1965,14 @@ mod tests {
         let filename_rows = analysis
             .rows
             .iter()
-            .filter(|row| row.field == "nombre de archivo")
+            .filter(|row| row.field == "filename")
             .collect::<Vec<_>>();
         assert_eq!(filename_rows.len(), NAMES.len());
         assert!(
             analysis
                 .rows
                 .iter()
-                .all(|row| !(row.field == "album" && row.detail.starts_with("repetido")))
+                .all(|row| !(row.field == "album" && row.detail.text().starts_with("repetido")))
         );
         assert!(
             filename_rows
@@ -1807,7 +2002,7 @@ mod tests {
             &json!({ "backupDirectory": directory.path().join("backups") }),
             &no_progress,
         )
-        .unwrap_or_else(|failure| panic!("{}", failure.message));
+        .unwrap_or_else(|failure| panic!("{}", failure.message.as_ref()));
         assert_eq!(result["renamedFiles"], NAMES.len());
         for path in &paths {
             assert!(
@@ -1837,9 +2032,12 @@ mod tests {
             id: "track-1".to_owned(),
             path: audio.to_string_lossy().into_owned(),
             field: "playlist".to_owned(),
+            field_label: Message::new("field.playlist").es("Pista de la lista"),
             before: String::new(),
+            before_display: None,
             after: audio.to_string_lossy().into_owned(),
-            detail: "Pista de la lista".to_owned(),
+            after_display: None,
+            detail: Message::new("detail.playlist.track").es("Pista de la lista"),
             selected: true,
             target: None,
         };
@@ -1851,7 +2049,7 @@ mod tests {
             &json!({ "output": output }),
             &no_progress,
         )
-        .unwrap_or_else(|failure| panic!("{}", failure.message));
+        .unwrap_or_else(|failure| panic!("{}", failure.message.as_ref()));
         assert!(output.is_file());
         assert_eq!(result["output"], output.to_string_lossy().as_ref());
 

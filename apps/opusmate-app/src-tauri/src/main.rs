@@ -14,6 +14,7 @@ use opusmate_core::library::{
     LibraryEntry, LibraryScanSummary, LibraryStats, library_stats, list_library_filtered_page,
     scan_library_with_progress,
 };
+use opusmate_core::message::Message;
 use opusmate_core::metatags::{metadata_from_tags, read_tags};
 use opusmate_core::naming::{DEFAULT_TEMPLATE, render_filename, sanitize_filename};
 use opusmate_core::progress::ProgressSink;
@@ -43,14 +44,15 @@ struct AppState {
     undo: Mutex<Option<tools::ToolUndo>>,
 }
 
-fn register_job(state: &State<'_, AppState>, job_id: &str) -> Result<Arc<AtomicBool>, String> {
+fn register_job(state: &State<'_, AppState>, job_id: &str) -> Result<Arc<AtomicBool>, Message> {
     let token = Arc::new(AtomicBool::new(false));
-    let mut operations = state
-        .operations
-        .lock()
-        .map_err(|_| "No se pudo acceder al estado de operaciones.".to_owned())?;
+    let mut operations = state.operations.lock().map_err(|_| {
+        Message::new("error.stateLock").es("No se pudo acceder al estado de operaciones.")
+    })?;
     if operations.contains_key(job_id) {
-        return Err("Ya hay una operación con ese identificador.".to_owned());
+        return Err(
+            Message::new("error.jobExists").es("Ya hay una operación con ese identificador.")
+        );
     }
     operations.insert(job_id.to_owned(), Arc::clone(&token));
     Ok(token)
@@ -87,7 +89,7 @@ impl TaskProgress {
             started: Instant::now(),
             cancel,
             last: Mutex::new((0, 0, String::new())),
-            step: Mutex::new("Preparando…".to_owned()),
+            step: Mutex::new("progress.preparing".to_owned()),
             emit_lock: Mutex::new(None),
         })
     }
@@ -96,7 +98,7 @@ impl TaskProgress {
         self.emit(0, total, "", "running", None, false, None);
     }
 
-    fn finish(&self, summary: String, undo: bool, notice: &str) {
+    fn finish(&self, summary: Message, undo: bool, notice: &str) {
         let (done, total, current) = self
             .last
             .lock()
@@ -113,21 +115,13 @@ impl TaskProgress {
         );
     }
 
-    fn fail(&self, message: &str) {
+    fn fail(&self, message: Message) {
         let (done, total, current) = self
             .last
             .lock()
             .map(|last| last.clone())
             .unwrap_or_default();
-        self.emit(
-            done,
-            total,
-            &current,
-            "error",
-            Some(message.to_owned()),
-            false,
-            None,
-        );
+        self.emit(done, total, &current, "error", Some(message), false, None);
     }
 
     fn cancel(&self) {
@@ -141,7 +135,7 @@ impl TaskProgress {
             total,
             &current,
             "cancelled",
-            Some("Operación cancelada.".to_owned()),
+            Some(Message::new("error.cancelled").es("Operación cancelada.")),
             false,
             None,
         );
@@ -154,7 +148,7 @@ impl TaskProgress {
         total: usize,
         current: &str,
         stage: &str,
-        summary: Option<String>,
+        summary: Option<Message>,
         undo_available: bool,
         notice: Option<&str>,
     ) {
@@ -175,7 +169,8 @@ impl TaskProgress {
             .step
             .lock()
             .map(|step| step.clone())
-            .unwrap_or_else(|_| "Preparando…".to_owned());
+            .unwrap_or_else(|_| "progress.preparing".to_owned());
+        let summary = summary.and_then(|summary| serde_json::to_value(summary).ok());
         let _ = self.app.emit(
             "task-progress",
             serde_json::json!({
@@ -274,9 +269,9 @@ async fn scan_music_library(
     job_id: String,
     folder: String,
     database: String,
-) -> Result<LibraryScanSummary, String> {
+) -> Result<LibraryScanSummary, Message> {
     let token = register_job(&state, &job_id)?;
-    let progress = TaskProgress::new(app, job_id.clone(), "Analizar biblioteca", token);
+    let progress = TaskProgress::new(app, job_id.clone(), "task.scanLibrary", token);
     progress.start(0);
     info!(job_id = %job_id, folder = %folder, "library scan started");
     let scan_started = Instant::now();
@@ -303,10 +298,15 @@ async fn scan_music_library(
                 "library scan finished"
             );
             progress.finish(
-                format!(
-                    "{} archivos analizados ({} nuevos, {} modificados).",
-                    summary.total, summary.added, summary.updated
-                ),
+                Message::new("task.scanSummary")
+                    .with("total", summary.total)
+                    .with("added", summary.added)
+                    .with("updated", summary.updated)
+                    .counted(summary.total as u64)
+                    .es(format!(
+                        "{} archivos analizados ({} nuevos, {} modificados).",
+                        summary.total, summary.added, summary.updated
+                    )),
                 false,
                 "success",
             );
@@ -322,26 +322,33 @@ async fn scan_music_library(
             if matches!(error, opusmate_core::CoreError::Cancelled) {
                 progress.cancel();
             } else {
-                progress.fail(&error.to_string());
+                progress.fail(error.to_message());
             }
-            Err(error.to_string())
+            Err(error.to_message())
         }
         Err(error) => {
             warn!(job_id = %job_id, error = %error, "library scan task join failed");
-            progress.fail(&error.to_string());
-            Err(format!("Falló la tarea de escaneo: {error}"))
+            let message = Message::new("error.scanJoinFailed")
+                .with("detail", &error)
+                .es(format!("Falló la tarea de escaneo: {error}"));
+            progress.fail(message.clone());
+            Err(message)
         }
     }
 }
 
 #[tauri::command]
-async fn get_library_stats(database: String) -> Result<LibraryStats, String> {
+async fn get_library_stats(database: String) -> Result<LibraryStats, Message> {
     let started = Instant::now();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        library_stats(&PathBuf::from(database)).map_err(|error| error.to_string())
+        library_stats(&PathBuf::from(database)).map_err(|error| error.to_message())
     })
     .await
-    .map_err(|error| format!("Falló la consulta de biblioteca: {error}"))?;
+    .map_err(|error| {
+        Message::new("error.statsJoinFailed")
+            .with("detail", &error)
+            .es(format!("No se pudieron cargar las estadísticas: {error}"))
+    })?;
     info!(
         elapsed_ms = started.elapsed().as_millis(),
         ok = result.is_ok(),
@@ -359,7 +366,7 @@ async fn list_library_tracks(
     filter: Option<String>,
     sort_field: Option<String>,
     ascending: Option<bool>,
-) -> Result<Vec<LibraryEntry>, String> {
+) -> Result<Vec<LibraryEntry>, Message> {
     tauri::async_runtime::spawn_blocking(move || {
         list_library_filtered_page(
             &PathBuf::from(database),
@@ -370,10 +377,16 @@ async fn list_library_tracks(
             limit,
             offset.unwrap_or_default(),
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_message())
     })
     .await
-    .map_err(|error| format!("Falló la lista de biblioteca: {error}"))?
+    .map_err(|error| {
+        Message::new("error.listJoinFailed")
+            .with("detail", &error)
+            .es(format!(
+                "No se pudo cargar la lista de la biblioteca: {error}"
+            ))
+    })?
 }
 
 #[tauri::command]
@@ -384,11 +397,11 @@ async fn analyze_tool(
     operation: String,
     paths: Vec<String>,
     mut options: Value,
-) -> Result<tools::ToolAnalysis, String> {
+) -> Result<tools::ToolAnalysis, Message> {
     apply_ffmpeg_default(&app, &mut options)?;
     apply_storage_defaults(&app, &mut options)?;
     let token = register_job(&state, &job_id)?;
-    let progress = TaskProgress::new(app, job_id.clone(), "Analizar", token);
+    let progress = TaskProgress::new(app, job_id.clone(), "task.analyze", token);
     progress.start(paths.len());
     let count = paths.len();
     info!(job_id = %job_id, %operation, files = count, "analysis started");
@@ -429,14 +442,17 @@ async fn analyze_tool(
             if matches!(error, opusmate_core::CoreError::Cancelled) {
                 progress.cancel();
             } else {
-                progress.fail(&error.to_string());
+                progress.fail(error.to_message());
             }
-            Err(error.to_string())
+            Err(error.to_message())
         }
         Err(error) => {
             warn!(job_id = %job_id, %operation, error = %error, "analysis task join failed");
-            progress.fail(&error.to_string());
-            Err(format!("Falló el análisis: {error}"))
+            let message = Message::new("error.analyzeJoinFailed")
+                .with("detail", &error)
+                .es(format!("Falló el análisis: {error}"));
+            progress.fail(message.clone());
+            Err(message)
         }
     }
 }
@@ -449,12 +465,12 @@ async fn apply_tool(
     operation: String,
     changes: Vec<tools::ToolChange>,
     mut options: Value,
-) -> Result<Value, String> {
+) -> Result<Value, Message> {
     apply_ffmpeg_default(&app, &mut options)?;
     apply_storage_defaults(&app, &mut options)?;
     let selected_count = changes.iter().filter(|change| change.selected).count();
     let token = register_job(&state, &job_id)?;
-    let progress = TaskProgress::new(app, job_id.clone(), "Aplicar", token);
+    let progress = TaskProgress::new(app, job_id.clone(), "task.apply", token);
     progress.start(selected_count);
     let task_progress = Arc::clone(&progress);
     let task = tauri::async_runtime::spawn_blocking(move || {
@@ -465,19 +481,24 @@ async fn apply_tool(
     let task = match task {
         Ok(task) => task,
         Err(error) => {
-            progress.fail(&error.to_string());
-            return Err(format!("Falló la tarea de aplicación: {error}"));
+            let message = Message::new("error.applyJoinFailed")
+                .with("detail", &error)
+                .es(format!("Falló la tarea de aplicación: {error}"));
+            progress.fail(message.clone());
+            return Err(message);
         }
     };
 
     match task {
         Ok((result, undo)) => {
-            *state
-                .undo
-                .lock()
-                .map_err(|_| "No se pudo guardar la acción de deshacer.".to_owned())? = Some(undo);
+            *state.undo.lock().map_err(|_| {
+                Message::new("error.stateLock").es("No se pudo guardar la acción de deshacer.")
+            })? = Some(undo);
             progress.finish(
-                format!("{selected_count} cambio(s) aplicados."),
+                Message::new("task.appliedSummary")
+                    .with("count", selected_count)
+                    .counted(selected_count as u64)
+                    .es(format!("{selected_count} cambio(s) aplicados.")),
                 true,
                 "success",
             );
@@ -485,49 +506,52 @@ async fn apply_tool(
         }
         Err(failure) => {
             if !failure.undo.is_empty() {
-                *state
-                    .undo
-                    .lock()
-                    .map_err(|_| "No se pudo guardar la acción de deshacer.".to_owned())? =
-                    Some(failure.undo);
+                *state.undo.lock().map_err(|_| {
+                    Message::new("error.stateLock").es("No se pudo guardar la acción de deshacer.")
+                })? = Some(failure.undo);
             }
-            if failure.message.contains("cancelada") {
+            if failure.message.key == "error.cancelled" {
                 progress.cancel();
             } else {
-                progress.fail(&failure.message);
+                progress.fail(failure.message.as_ref().clone());
             }
-            Err(failure.message)
+            Err(*failure.message)
         }
     }
 }
 
 #[tauri::command]
-async fn undo_last_operation(state: State<'_, AppState>) -> Result<(), String> {
+async fn undo_last_operation(state: State<'_, AppState>) -> Result<(), Message> {
     let undo = state
         .undo
         .lock()
-        .map_err(|_| "No se pudo acceder al historial.".to_owned())?
+        .map_err(|_| Message::new("error.historyLock").es("No se pudo acceder al historial."))?
         .take()
-        .ok_or_else(|| "No hay ninguna operación que deshacer.".to_owned())?;
+        .ok_or_else(|| {
+            Message::new("error.nothingToUndo").es("No hay ninguna operación que deshacer.")
+        })?;
     let task = tauri::async_runtime::spawn_blocking(move || {
-        let result = tools::undo(&undo).map_err(|error| error.to_string());
+        let result = tools::undo(&undo).map_err(|error| error.to_message());
         (undo, result)
     })
     .await
-    .map_err(|error| format!("Falló la tarea para deshacer: {error}"))?;
+    .map_err(|error| {
+        Message::new("error.undoJoinFailed")
+            .with("detail", &error)
+            .es(format!("Falló la tarea para deshacer: {error}"))
+    })?;
     let (undo, result) = task;
     if let Err(error) = result {
-        *state
-            .undo
-            .lock()
-            .map_err(|_| "No se pudo restaurar el historial.".to_owned())? = Some(undo);
+        *state.undo.lock().map_err(|_| {
+            Message::new("error.historyLock").es("No se pudo restaurar el historial.")
+        })? = Some(undo);
         return Err(error);
     }
     Ok(())
 }
 
 #[tauri::command]
-fn app_paths(app: tauri::AppHandle) -> Result<storage::AppPaths, String> {
+fn app_paths(app: tauri::AppHandle) -> Result<storage::AppPaths, Message> {
     let started = Instant::now();
     let paths = storage::resolve(&app)?;
     info!(
@@ -540,10 +564,10 @@ fn app_paths(app: tauri::AppHandle) -> Result<storage::AppPaths, String> {
 }
 
 #[tauri::command]
-fn load_app_settings(app: tauri::AppHandle) -> Result<Config, String> {
+fn load_app_settings(app: tauri::AppHandle) -> Result<Config, Message> {
     let started = Instant::now();
     let paths = storage::resolve(&app)?;
-    let config = load_config(Path::new(&paths.config)).map_err(|error| error.to_string())?;
+    let config = load_config(Path::new(&paths.config)).map_err(|error| error.to_message())?;
     info!(
         elapsed_ms = started.elapsed().as_millis(),
         total_ms = elapsed_since_start(),
@@ -555,7 +579,7 @@ fn load_app_settings(app: tauri::AppHandle) -> Result<Config, String> {
 fn default_ffmpeg_path(
     app: &tauri::AppHandle,
     configured: Option<&str>,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Message> {
     // Orden único de resolución: portátil, recurso del instalador, ruta
     // configurada y, por último, PATH. Así el paquete funciona sin instalar
     // nada y una ruta antigua no tapa el binario incluido.
@@ -571,7 +595,11 @@ fn default_ffmpeg_path(
     let bundled = app
         .path()
         .resource_dir()
-        .map_err(|error| format!("No se pudo localizar FFmpeg incluido: {error}"))?
+        .map_err(|error| {
+            Message::new("error.bundledFfmpeg")
+                .with("detail", &error)
+                .es(format!("No se pudo localizar FFmpeg incluido: {error}"))
+        })?
         .join("ffmpeg.exe");
     if bundled.is_file() {
         return Ok(bundled);
@@ -584,7 +612,7 @@ fn default_ffmpeg_path(
     Ok(PathBuf::from("ffmpeg"))
 }
 
-fn apply_ffmpeg_default(app: &tauri::AppHandle, options: &mut Value) -> Result<(), String> {
+fn apply_ffmpeg_default(app: &tauri::AppHandle, options: &mut Value) -> Result<(), Message> {
     if !options.is_object() {
         *options = Value::Object(Default::default());
     }
@@ -593,9 +621,9 @@ fn apply_ffmpeg_default(app: &tauri::AppHandle, options: &mut Value) -> Result<(
         .and_then(Value::as_str)
         .filter(|path| !path.trim().is_empty());
     let path = default_ffmpeg_path(app, configured)?;
-    let object = options
-        .as_object_mut()
-        .ok_or_else(|| "No se pudieron preparar las opciones de FFmpeg.".to_owned())?;
+    let object = options.as_object_mut().ok_or_else(|| {
+        Message::new("error.ffmpegOptions").es("No se pudieron preparar las opciones de FFmpeg.")
+    })?;
     object.insert(
         "ffmpeg".to_owned(),
         Value::String(path.to_string_lossy().into_owned()),
@@ -603,14 +631,15 @@ fn apply_ffmpeg_default(app: &tauri::AppHandle, options: &mut Value) -> Result<(
     Ok(())
 }
 
-fn apply_storage_defaults(app: &tauri::AppHandle, options: &mut Value) -> Result<(), String> {
+fn apply_storage_defaults(app: &tauri::AppHandle, options: &mut Value) -> Result<(), Message> {
     let paths = storage::resolve(app)?;
     if !options.is_object() {
         *options = Value::Object(Default::default());
     }
-    let object = options
-        .as_object_mut()
-        .ok_or_else(|| "No se pudieron preparar las opciones de almacenamiento.".to_owned())?;
+    let object = options.as_object_mut().ok_or_else(|| {
+        Message::new("error.storageOptions")
+            .es("No se pudieron preparar las opciones de almacenamiento.")
+    })?;
     let cache = PathBuf::from(&paths.cache_dir).join("cover-cache.sqlite3");
     object
         .entry("cacheDatabase")
@@ -622,72 +651,91 @@ fn apply_storage_defaults(app: &tauri::AppHandle, options: &mut Value) -> Result
 }
 
 #[tauri::command]
-fn save_app_settings(app: tauri::AppHandle, config: Config) -> Result<(), String> {
+fn save_app_settings(app: tauri::AppHandle, config: Config) -> Result<(), Message> {
     let paths = storage::resolve(&app)?;
     save_config(&config, Path::new(&paths.config))
         .map(|_| ())
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_message())
 }
 
 #[tauri::command]
 async fn cover_preview(
     path: String,
     size: u32,
-) -> Result<Option<opusmate_core::covers::CoverImage>, String> {
+) -> Result<Option<opusmate_core::covers::CoverImage>, Message> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = PathBuf::from(opusmate_core::paths::clean_path_string(&path));
-        opusmate_core::covers::cover_preview(&path, size).map_err(|error| error.to_string())
+        opusmate_core::covers::cover_preview(&path, size).map_err(|error| error.to_message())
     })
     .await
-    .map_err(|error| format!("Falló la miniatura de carátula: {error}"))?
+    .map_err(|error| {
+        Message::new("error.coverPreview")
+            .with("detail", &error)
+            .es(format!("Falló la miniatura de carátula: {error}"))
+    })?
 }
 
 #[tauri::command]
 async fn audio_visuals(
     path: String,
     points: usize,
-) -> Result<opusmate_core::visuals::AudioVisuals, String> {
+) -> Result<opusmate_core::visuals::AudioVisuals, Message> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = PathBuf::from(opusmate_core::paths::clean_path_string(&path));
-        opusmate_core::visuals::audio_visuals(&path, points).map_err(|error| error.to_string())
+        opusmate_core::visuals::audio_visuals(&path, points).map_err(|error| error.to_message())
     })
     .await
-    .map_err(|error| format!("Falló el análisis visual: {error}"))?
+    .map_err(|error| {
+        Message::new("error.visuals")
+            .with("detail", &error)
+            .es(format!("Falló el análisis visual: {error}"))
+    })?
 }
 
 #[tauri::command]
 async fn inspect_selection(
     app: tauri::AppHandle,
     paths: Vec<String>,
-) -> Result<SelectionSummary, String> {
+) -> Result<SelectionSummary, Message> {
     let summary = tauri::async_runtime::spawn_blocking(move || {
         let paths = paths.into_iter().map(PathBuf::from).collect::<Vec<_>>();
-        inspect_paths(&paths).map_err(|error| error.to_string())
+        inspect_paths(&paths).map_err(|error| error.to_message())
     })
     .await
-    .map_err(|error| format!("Falló el análisis de selección: {error}"))??;
+    .map_err(|error| {
+        Message::new("error.selectionJoinFailed")
+            .with("detail", &error)
+            .es(format!("Falló el análisis de selección: {error}"))
+    })??;
     for path in &summary.paths {
         app.asset_protocol_scope()
             .allow_file(path)
-            .map_err(|error| format!("No se pudo habilitar la vista previa de audio: {error}"))?;
+            .map_err(|error| {
+                Message::new("error.audioPreview")
+                    .with("detail", &error)
+                    .es(format!(
+                        "No se pudo habilitar la vista previa de audio: {error}"
+                    ))
+            })?;
     }
     Ok(summary)
 }
 
 #[tauri::command]
-fn validate_manual_path(path: String) -> Result<PathValidation, String> {
+fn validate_manual_path(path: String) -> Result<PathValidation, Message> {
     validate_path(&PathBuf::from(opusmate_core::paths::clean_path_string(
         &path,
     )))
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_message())
 }
 
 #[tauri::command]
-fn open_release_page(url: String) -> Result<(), String> {
+fn open_release_page(url: String) -> Result<(), Message> {
     let url = url.trim();
     let expected = "https://github.com/MarioMunPeq/opusmate/releases/";
     if !url.starts_with(expected) {
-        return Err("Solo se puede abrir la página oficial de Releases de OpusMate.".to_owned());
+        return Err(Message::new("error.releaseUrl")
+            .es("Solo se puede abrir la página oficial de Releases de OpusMate."));
     }
 
     #[cfg(target_os = "windows")]
@@ -701,16 +749,20 @@ fn open_release_page(url: String) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let result = std::process::Command::new("xdg-open").arg(url).spawn();
 
-    result
-        .map(|_| ())
-        .map_err(|error| format!("No se pudo abrir la página de descargas: {error}"))
+    result.map(|_| ()).map_err(|error| {
+        Message::new("error.openRelease")
+            .with("detail", &error)
+            .es(format!("No se pudo abrir la página de descargas: {error}"))
+    })
 }
 
 #[tauri::command]
-fn show_in_explorer(path: String) -> Result<(), String> {
+fn show_in_explorer(path: String) -> Result<(), Message> {
     let path = PathBuf::from(opusmate_core::paths::clean_path_string(&path));
     if !path.exists() {
-        return Err(format!("No existe la ruta: {}", path.display()));
+        return Err(Message::new("error.pathMissing")
+            .with("path", path.display())
+            .es(format!("No existe la ruta: {}", path.display())));
     }
 
     #[cfg(target_os = "windows")]
@@ -742,9 +794,13 @@ fn show_in_explorer(path: String) -> Result<(), String> {
         })
         .spawn();
 
-    result
-        .map(|_| ())
-        .map_err(|error| format!("No se pudo abrir la ubicación en el explorador: {error}"))
+    result.map(|_| ()).map_err(|error| {
+        Message::new("error.openExplorer")
+            .with("detail", &error)
+            .es(format!(
+                "No se pudo abrir la ubicación en el explorador: {error}"
+            ))
+    })
 }
 
 fn conversion_destination(
@@ -754,14 +810,14 @@ fn conversion_destination(
     template: &str,
     clean_tags: bool,
     used: &mut HashSet<String>,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Message> {
     let tags = read_tags(source).unwrap_or_default();
     let metadata = metadata_from_tags(&tags);
-    let mut stem = render_filename(template, &metadata, source)
-        .map_err(|error| format!("No se pudo preparar el nombre de salida: {error}"))?;
+    let mut stem =
+        render_filename(template, &metadata, source).map_err(|error| error.to_message())?;
     if clean_tags {
-        let cleaned = clean_text(&stem, &WatermarkRules::default())
-            .map_err(|error| format!("No se pudo limpiar el nombre de salida: {error}"))?;
+        let cleaned =
+            clean_text(&stem, &WatermarkRules::default()).map_err(|error| error.to_message())?;
         if !cleaned.is_empty() {
             stem = cleaned;
         }
@@ -800,7 +856,7 @@ async fn convert_track(
     destination: String,
     format: String,
     bitrate_kbps: u16,
-) -> Result<ConversionResult, String> {
+) -> Result<ConversionResult, Message> {
     let token = register_job(&state, &job_id)?;
 
     let output_format = match format.as_str() {
@@ -812,9 +868,14 @@ async fn convert_track(
             state
                 .operations
                 .lock()
-                .map_err(|_| "No se pudo limpiar el estado de operaciones.".to_owned())?
+                .map_err(|_| {
+                    Message::new("error.stateLock")
+                        .es("No se pudo limpiar el estado de operaciones.")
+                })?
                 .remove(&job_id);
-            return Err(format!("Formato de salida no válido: {format}."));
+            return Err(Message::new("error.invalidFormat")
+                .with("format", &format)
+                .es(format!("Formato de salida no válido: {format}.")));
         }
     };
 
@@ -849,16 +910,22 @@ async fn convert_track(
     state
         .operations
         .lock()
-        .map_err(|_| "No se pudo limpiar el estado de operaciones.".to_owned())?
+        .map_err(|_| {
+            Message::new("error.stateLock").es("No se pudo limpiar el estado de operaciones.")
+        })?
         .remove(&job_id);
-    let result = task_result.map_err(|error| format!("Falló la tarea de conversión: {error}"))?;
+    let result = task_result.map_err(|error| {
+        Message::new("error.convertJoinFailed")
+            .with("detail", &error)
+            .es(format!("Falló la tarea de conversión: {error}"))
+    })?;
     if let Ok(result) = &result {
         let _ = app.emit(
             "operation-progress",
             serde_json::json!({"jobId": job_id, "stage": "finished", "status": result.status}),
         );
     }
-    result.map_err(|error| error.to_string())
+    result.map_err(|error| error.to_message())
 }
 
 #[tauri::command]
@@ -867,7 +934,7 @@ async fn convert_queue(
     state: State<'_, AppState>,
     job_id: String,
     options: QueueConversionOptions,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, Message> {
     let QueueConversionOptions {
         sources,
         output_directory,
@@ -882,32 +949,42 @@ async fn convert_queue(
         filename_template,
     } = options;
     if sources.is_empty() {
-        return Err("Añade al menos un archivo para convertir.".to_owned());
+        return Err(Message::new("error.noSources").es("Añade al menos un archivo para convertir."));
     }
     let output_format = match format.as_str() {
         "opus" => OutputFormat::Opus,
         "mp3" => OutputFormat::Mp3,
         "aac" => OutputFormat::Aac,
         "flac" => OutputFormat::Flac,
-        _ => return Err(format!("Formato de salida no válido: {format}.")),
+        _ => {
+            return Err(Message::new("error.invalidFormat")
+                .with("format", &format)
+                .es(format!("Formato de salida no válido: {format}.")));
+        }
     };
     let bitrate_choice = if quality == "auto" {
         BitrateChoice::Auto
     } else {
-        BitrateChoice::Custom(
-            quality
-                .parse::<u16>()
-                .map_err(|error| format!("Bitrate no válido: {error}"))?,
-        )
+        BitrateChoice::Custom(quality.parse::<u16>().map_err(|error| {
+            Message::new("error.invalidBitrate")
+                .with("detail", &error)
+                .es(format!("Bitrate no válido: {error}"))
+        })?)
     };
-    opusmate_core::bitrate::resolve_bitrate(bitrate_choice).map_err(|error| error.to_string())?;
+    opusmate_core::bitrate::resolve_bitrate(bitrate_choice).map_err(|error| error.to_message())?;
     if !same_folder && output_directory.trim().is_empty() {
-        return Err("Elige una carpeta de salida o activa la subcarpeta /opus.".to_owned());
+        return Err(Message::new("error.outputRequired")
+            .es("Elige una carpeta de salida o activa la subcarpeta /opus."));
     }
 
     let total_sources = sources.len();
     let token = register_job(&state, &job_id)?;
-    let progress = TaskProgress::new(app.clone(), job_id.clone(), "Convertir", Arc::clone(&token));
+    let progress = TaskProgress::new(
+        app.clone(),
+        job_id.clone(),
+        "task.convert",
+        Arc::clone(&token),
+    );
     progress.start(total_sources);
 
     let app_for_task = app.clone();
@@ -955,12 +1032,12 @@ async fn convert_queue(
                 &mut destinations,
             ) {
                 Ok(destination) => destination,
-                Err(error) => {
+                Err(message) => {
                     items.push(serde_json::json!({
                         "source": source,
                         "destination": output_dir,
                         "status": "error",
-                        "error": error
+                        "error": message
                     }));
                     continue;
                 }
@@ -1011,6 +1088,7 @@ async fn convert_queue(
                         "destination": result.destination,
                         "status": result.status,
                         "bitrateKbps": result.bitrate_kbps,
+                        "warnings": &result.warnings,
                         "warning": result.warning_es,
                         "error": null
                     })
@@ -1023,7 +1101,7 @@ async fn convert_queue(
                     "source": source,
                     "destination": destination,
                     "status": "error",
-                    "error": error.to_string()
+                    "error": error.to_message()
                 }),
             };
             items.push(item);
@@ -1065,13 +1143,20 @@ async fn convert_queue(
         }))
     })
     .await
-    .map_err(|error| format!("Falló la cola de conversión: {error}"))?;
+    .map_err(|error| {
+        Message::new("error.convertQueueJoinFailed")
+            .with("detail", &error)
+            .es(format!("Falló la cola de conversión: {error}"))
+    })?;
     unregister_job(&state, &job_id);
     let result = match task {
         Ok(result) => result,
         Err(error) => {
-            progress.fail(&error);
-            return Err(error);
+            let message = Message::new("error.detail")
+                .with("detail", &error)
+                .es(error);
+            progress.fail(message.clone());
+            return Err(message);
         }
     };
     let created = result
@@ -1088,11 +1173,9 @@ async fn convert_queue(
         .collect::<Vec<_>>();
     let undo_available = !created.is_empty();
     if undo_available {
-        *state
-            .undo
-            .lock()
-            .map_err(|_| "No se pudo guardar la acción de deshacer.".to_owned())? =
-            Some(tools::ToolUndo::from_created(created));
+        *state.undo.lock().map_err(|_| {
+            Message::new("error.stateLock").es("No se pudo guardar la acción de deshacer.")
+        })? = Some(tools::ToolUndo::from_created(created));
     }
     let count = |key: &str| {
         result
@@ -1112,9 +1195,15 @@ async fn convert_queue(
     } else {
         let notice = if converted > 0 { "success" } else { "info" };
         progress.finish(
-            format!(
-                "{converted} convertidos, {skipped} omitidos y {failed} con error de {total_sources} archivo(s)."
-            ),
+            Message::new("task.convertSummary")
+                .with("converted", converted)
+                .with("skipped", skipped)
+                .with("failed", failed)
+                .with("total", total_sources)
+                .counted(total_sources as u64)
+                .es(format!(
+                    "{converted} convertidos, {skipped} omitidos y {failed} con error de {total_sources} archivo(s)."
+                )),
             undo_available,
             notice,
         );
@@ -1123,14 +1212,14 @@ async fn convert_queue(
 }
 
 #[tauri::command]
-fn cancel_operation(state: State<'_, AppState>, job_id: String) -> Result<(), String> {
-    let operations = state
-        .operations
-        .lock()
-        .map_err(|_| "No se pudo acceder al estado de operaciones.".to_owned())?;
-    let token = operations
-        .get(&job_id)
-        .ok_or_else(|| "No existe una operación activa con ese identificador.".to_owned())?;
+fn cancel_operation(state: State<'_, AppState>, job_id: String) -> Result<(), Message> {
+    let operations = state.operations.lock().map_err(|_| {
+        Message::new("error.stateLock").es("No se pudo acceder al estado de operaciones.")
+    })?;
+    let token = operations.get(&job_id).ok_or_else(|| {
+        Message::new("error.jobNotFound")
+            .es("No existe una operación activa con ese identificador.")
+    })?;
     token.store(true, Ordering::Relaxed);
     info!(%job_id, "cancellation requested");
     Ok(())

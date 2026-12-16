@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0
+
+- La interfaz ya está disponible en español e inglés. El idioma se elige en
+  **Ajustes** (Automático, Español o English) y se aplica al instante, sin
+  reiniciar la aplicación.
+- En el primer arranque se detecta el idioma del sistema: si no es inglés, la
+  app empieza en español.
+- Todos los textos visibles están traducidos: menús, botones, avisos, errores,
+  resúmenes de tareas, vista previa de cambios y guía inicial. Fechas, tamaños,
+  números y plurales se adaptan a cada idioma.
+- README en inglés completo y enlaces entre las versiones en español e inglés.
+
 ## 0.6.0
 
 - Actualizaciones automáticas desde GitHub Releases en la versión instalada:

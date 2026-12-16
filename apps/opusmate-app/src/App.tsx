@@ -23,20 +23,21 @@ import {
   X,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatBytes, PathField, SelectionPanel, type SelectionSummary } from "./components/SelectionControls";
+import { PathField, SelectionPanel, type SelectionSummary } from "./components/SelectionControls";
 import { FeatureWorkbench } from "./components/FeatureWorkbench";
 import { SettingsPanel, type AppSettings } from "./components/SettingsPanel";
 import { UpdateNotice } from "./components/UpdateNotice";
+import { isMessage, useI18n, type Message } from "./i18n";
 
 type Section =
-  | "Convertir"
-  | "Comparar"
-  | "Biblioteca"
-  | "Marcas de agua"
-  | "Metadatos"
-  | "Carátulas"
-  | "Duplicados"
-  | "Ajustes";
+  | "convert"
+  | "compare"
+  | "library"
+  | "watermarks"
+  | "metadata"
+  | "covers"
+  | "duplicates"
+  | "settings";
 
 interface Track {
   path: string;
@@ -90,7 +91,7 @@ interface TaskEvent {
   speedPerSecond: number;
   etaSeconds: number | null;
   stage: "running" | "finished" | "cancelled" | "error";
-  summary: string | null;
+  summary: Message | string | null;
   undoAvailable: boolean;
   notice?: "success" | "info" | null;
 }
@@ -118,7 +119,14 @@ interface ConversionReport {
 }
 
 interface QueueResult {
-  items: { source: string; destination: string; status: string; warning?: string | null; error?: string | null }[];
+  items: {
+    source: string;
+    destination: string;
+    status: string;
+    warnings?: Message[];
+    warning?: string | null;
+    error?: Message | string | null;
+  }[];
   completed: number;
   converted?: number;
   skipped?: number;
@@ -129,27 +137,24 @@ interface QueueResult {
   outputBytes: number;
 }
 
-const sections: { name: Section; icon: typeof AudioLines }[] = [
-  { name: "Convertir", icon: AudioLines },
-  { name: "Comparar", icon: ChartNoAxesCombined },
-  { name: "Biblioteca", icon: Library },
-  { name: "Marcas de agua", icon: Shield },
-  { name: "Metadatos", icon: Tags },
-  { name: "Carátulas", icon: Image },
-  { name: "Duplicados", icon: Disc3 },
-  { name: "Ajustes", icon: Settings2 },
+const sections: { id: Section; labelKey: string; descriptionKey: string; icon: typeof AudioLines }[] = [
+  { id: "convert", labelKey: "nav.convert", descriptionKey: "section.convert", icon: AudioLines },
+  { id: "compare", labelKey: "nav.compare", descriptionKey: "section.compare", icon: ChartNoAxesCombined },
+  { id: "library", labelKey: "nav.library", descriptionKey: "section.library", icon: Library },
+  { id: "watermarks", labelKey: "nav.watermarks", descriptionKey: "section.watermarks", icon: Shield },
+  { id: "metadata", labelKey: "nav.metadata", descriptionKey: "section.metadata", icon: Tags },
+  { id: "covers", labelKey: "nav.covers", descriptionKey: "section.covers", icon: Image },
+  { id: "duplicates", labelKey: "nav.duplicates", descriptionKey: "section.duplicates", icon: Disc3 },
+  { id: "settings", labelKey: "nav.settings", descriptionKey: "section.settings", icon: Settings2 },
 ];
 
-const descriptions: Record<Section, string> = {
-  Convertir: "Convierte tu música sin sobrescribir los originales.",
-  Comparar: "Compara tamaños y calidad entre originales y conversiones.",
-  Biblioteca: "Explora y analiza tu colección local.",
-  "Marcas de agua": "Detecta textos promocionales y marcas en los metadatos.",
-  Metadatos: "Revisa y organiza etiquetas y nombres de archivo.",
-  Carátulas: "Gestiona imágenes embebidas y busca carátulas.",
-  Duplicados: "Encuentra copias y decide qué conservar.",
-  Ajustes: "Configura calidad, rutas y comportamiento de OpusMate.",
-};
+const sectionLabels = Object.fromEntries(sections.map(({ id, labelKey }) => [id, labelKey])) as Record<
+  Section,
+  string
+>;
+const sectionDescriptions = Object.fromEntries(
+  sections.map(({ id, descriptionKey }) => [id, descriptionKey]),
+) as Record<Section, string>;
 
 interface AppPaths {
   portable: boolean;
@@ -204,27 +209,15 @@ function parentDir(path: string): string {
   return index > 0 ? path.slice(0, index) : "";
 }
 
-function getErrorMessage(error: unknown): string {
-  const detail = String(error);
-  const lower = detail.toLocaleLowerCase();
-  if (lower.includes("ffmpeg") && (lower.includes("not found") || lower.includes("no se encontró"))) {
-    return "No se encontró FFmpeg. Instálalo o indica su ubicación en Ajustes.";
-  }
-  if (lower.includes("permission denied") || lower.includes("access is denied")) {
-    return "No se pudo acceder al archivo. Comprueba los permisos y que no esté bloqueado.";
-  }
-  if (lower.includes("no space left") || lower.includes("disk full")) {
-    return "No queda espacio suficiente en el disco. Libera espacio y vuelve a intentarlo.";
-  }
-  return detail;
-}
-
 function isCancelledError(error: unknown): boolean {
-  return String(error).toLocaleLowerCase().includes("cancelada");
+  if (isMessage(error)) return error.key === "error.cancelled";
+  const text = String(error).toLocaleLowerCase();
+  return text.includes("cancelada") || text.includes("cancelled") || text.includes("canceled");
 }
 
 function App() {
-  const [section, setSection] = useState<Section>("Biblioteca");
+  const { t, translateMessage, formatNumber, formatBytes, locale, setPreference } = useI18n();
+  const [section, setSection] = useState<Section>("library");
   const [folder, setFolder] = useState("");
   const [search, setSearch] = useState("");
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -277,6 +270,25 @@ function App() {
   const commandInput = useRef<HTMLInputElement>(null);
   const libraryScroll = useRef<HTMLDivElement>(null);
 
+  const errorText = useCallback(
+    (error: unknown) => {
+      if (isMessage(error)) return translateMessage(error);
+      const detail = typeof error === "string" ? error : String(error);
+      const lower = detail.toLocaleLowerCase();
+      if (lower.includes("ffmpeg") && (lower.includes("not found") || lower.includes("no se encontró"))) { // i18n-exempt
+        return t("notice.ffmpegMissing");
+      }
+      if (lower.includes("permission denied") || lower.includes("access is denied")) {
+        return t("notice.permissionDenied");
+      }
+      if (lower.includes("no space left") || lower.includes("disk full")) {
+        return t("notice.diskFull");
+      }
+      return detail;
+    },
+    [t, translateMessage],
+  );
+
   const applySettings = useCallback((settings: AppSettings) => {
     setAppSettings(settings);
     setConvertFormat(settings.format);
@@ -291,7 +303,8 @@ function App() {
     setConvertCovers(settings.copy_covers);
     setConvertLufs(settings.target_lufs);
     setConvertTemplate(settings.filename_template || "{artist} - {title}");
-  }, []);
+    setPreference(settings.language);
+  }, [setPreference]);
 
   const selectedTrackSet = useMemo(() => new Set(selectedTrackPaths), [selectedTrackPaths]);
 
@@ -304,12 +317,12 @@ function App() {
   }, []);
 
   const filteredTracks = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase();
+    const query = search.trim().toLocaleLowerCase(locale);
     const filtered = query
       ? tracks.filter((track) =>
           [track.artist, track.title, track.album, track.path]
             .join(" ")
-            .toLocaleLowerCase()
+            .toLocaleLowerCase(locale)
             .includes(query),
         )
       : tracks;
@@ -321,10 +334,10 @@ function App() {
       return true;
     });
     return [...matching].sort((left, right) => {
-      const compared = left[sortField].localeCompare(right[sortField], "es", { sensitivity: "base" });
+      const compared = left[sortField].localeCompare(right[sortField], locale, { sensitivity: "base" });
       return sortAscending ? compared : -compared;
     });
-  }, [libraryFilter, search, sortAscending, sortField, tracks]);
+  }, [libraryFilter, locale, search, sortAscending, sortField, tracks]);
 
   const visibleTrackWindow = useMemo(() => {
     const start = Math.min(filteredTracks.length, Math.floor(tableScrollTop / libraryRowHeight));
@@ -350,15 +363,15 @@ function App() {
 
   const showTrackInExplorer = useCallback((path: string) => {
     void invoke("show_in_explorer", { path }).catch((error: unknown) =>
-      announce("error", getErrorMessage(error)),
+      announce("error", errorText(error)),
     );
-  }, [announce]);
+  }, [announce, errorText]);
 
   // La comprobación de actualizaciones nunca bloquea el arranque: se lanza
   // después de cargar los ajustes y cualquier fallo de red se ignora.
   const checkForUpdates = useCallback(async (manual = false) => {
     if (!isTauri()) {
-      if (manual) announce("info", "Las actualizaciones se comprueban en la aplicación de escritorio.");
+      if (manual) announce("info", t("notice.updateDesktopOnly"));
       return;
     }
     try {
@@ -366,17 +379,17 @@ function App() {
       if (update) {
         setPendingUpdate(update);
         setUpdateVisible(true);
-        if (manual) announce("info", `Hay una versión nueva (${update.version}).`);
+        if (manual) announce("info", t("notice.updateAvailable", { version: update.version }));
       } else if (manual) {
-        announce("info", "Ya tienes la última versión de OpusMate.");
+        announce("info", t("notice.updateLatest"));
       }
     } catch {
       // Sin internet, endpoint caído o clave aún sin configurar: silencio.
       if (manual) {
-        announce("info", "No se pudo comprobar la actualización. Revisa tu conexión e inténtalo más tarde.");
+        announce("info", t("notice.updateCheckError"));
       }
     }
-  }, [announce]);
+  }, [announce, t]);
 
   const installUpdate = useCallback(async () => {
     if (!pendingUpdate) return;
@@ -387,7 +400,7 @@ function App() {
         });
         setUpdateVisible(false);
       } catch (error) {
-        announce("error", getErrorMessage(error));
+        announce("error", errorText(error));
       }
       return;
     }
@@ -411,9 +424,9 @@ function App() {
     } catch {
       setUpdateDownloading(false);
       setUpdateProgress(0);
-      announce("info", "No se pudo completar la actualización. Puedes descargarla desde la página de Releases.");
+      announce("info", t("notice.updateInstallError"));
     }
-  }, [announce, pendingUpdate, portable]);
+  }, [announce, errorText, pendingUpdate, portable, t]);
 
   // Comprobación silenciosa tras el arranque, con retraso para no competir con
   // la primera carga de la interfaz ni con la restauración de la ventana.
@@ -434,26 +447,36 @@ function App() {
       const payload = event.payload;
       if (payload.stage === "running") return;
       setBusy(false);
+      const summary = translateMessage(payload.summary);
       if (payload.stage === "finished") {
         if (payload.undoAvailable) setUndoAvailable(true);
-        const seconds = (payload.elapsedMs / 1000).toFixed(1).replace(".", ",");
-        announce(payload.notice === "info" ? "info" : "success", `${payload.summary ?? `${payload.done} de ${payload.total} completados`} · ${seconds} s`, Boolean(payload.undoAvailable));
+        const seconds = formatNumber(payload.elapsedMs / 1000, {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        });
+        const detail = summary
+          || t("task.finishedFallback", { done: payload.done, total: payload.total }, payload.total);
+        announce(
+          payload.notice === "info" ? "info" : "success",
+          t("task.summarySuffix", { summary: detail, seconds }),
+          Boolean(payload.undoAvailable),
+        );
       } else if (payload.stage === "cancelled") {
-        announce("info", payload.summary ?? "Operación cancelada.");
-      } else if (payload.summary) {
-        announce("error", payload.summary);
+        announce("info", summary || t("notice.cancelled"));
+      } else if (summary) {
+        announce("error", summary);
       }
     })
       .then((unlisten) => {
         if (active) stop = unlisten;
         else unlisten();
       })
-      .catch((error: unknown) => announce("error", `No se pudo recibir el progreso: ${String(error)}`));
+      .catch((error: unknown) => announce("error", t("notice.progressError", { detail: errorText(error) })));
     return () => {
       active = false;
       stop?.();
     };
-  }, [announce]);
+  }, [announce, errorText, formatNumber, t, translateMessage]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -482,7 +505,7 @@ function App() {
       if (!append) resetLibraryScroll();
     } catch (error) {
       if (requestId === tracksRequestId.current) {
-        announce("error", `No se pudieron cargar las pistas: ${getErrorMessage(error)}`);
+        announce("error", t("notice.tracksError", { detail: errorText(error) }));
       }
     } finally {
       if (requestId === tracksRequestId.current) {
@@ -490,7 +513,7 @@ function App() {
         setLoadingTracks(false);
       }
     }
-  }, [announce, database, libraryFilter, sortAscending, sortField]);
+  }, [announce, database, errorText, libraryFilter, sortAscending, sortField, t]);
 
   const loadMoreTracks = useCallback(() => {
     if (hasMoreTracks && !tracksRequestBusy.current) {
@@ -498,11 +521,13 @@ function App() {
     }
   }, [hasMoreTracks, libraryOffset, loadTrackPage, search]);
 
+  // Solo al montar: recargar al cambiar de idioma devolvería el idioma guardado.
   useEffect(() => {
     if (!isTauri()) return;
     void invoke<AppSettings>("load_app_settings")
       .then(applySettings)
-      .catch((error: unknown) => announce("error", `No se pudieron cargar los ajustes: ${getErrorMessage(error)}`));
+      .catch((error: unknown) => announce("error", t("notice.settingsLoadError", { detail: errorText(error) })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [announce, applySettings]);
 
   // Rutas de datos: `./data` en modo portátil o AppData en instalación normal.
@@ -524,7 +549,7 @@ function App() {
             if (active) setStats(null);
           });
       })
-      .catch((error: unknown) => announce("error", `No se pudo preparar la carpeta de datos: ${getErrorMessage(error)}`));
+      .catch((error: unknown) => announce("error", t("notice.dataFolderError", { detail: errorText(error) })));
     return () => {
       active = false;
     };
@@ -541,7 +566,7 @@ function App() {
         setCommandOpen(false);
       } else if ((event.ctrlKey || event.metaKey) && /^[1-8]$/.test(event.key)) {
         event.preventDefault();
-        setSection(sections[Number(event.key) - 1].name);
+        setSection(sections[Number(event.key) - 1].id);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -597,20 +622,30 @@ function App() {
         setConvertSource(summary.paths[0]);
       }
       if (summary.valid_files === 0) {
-        announce("info", `${summary.ignored_files} elemento(s) omitido(s): no se encontraron archivos de audio compatibles.`);
+        announce("info", t("notice.ignored", { count: summary.ignored_files }, summary.ignored_files));
       } else {
-        announce("success", `Selección lista: ${summary.valid_files.toLocaleString("es-ES")} archivos de audio, ${formatBytes(summary.total_bytes)}.`);
+        announce(
+          "success",
+          t(
+            "notice.selectionReady",
+            {
+              files: formatNumber(summary.valid_files),
+              size: formatBytes(summary.total_bytes),
+            },
+            summary.valid_files,
+          ),
+        );
       }
     } catch (error) {
-      announce("error", getErrorMessage(error));
+      announce("error", errorText(error));
     } finally {
       setSelectionBusy(false);
     }
-  }, [announce, convertSource, rememberFolder]);
+  }, [announce, convertSource, errorText, formatBytes, formatNumber, rememberFolder, t]);
 
   const chooseFiles = useCallback(async (multiple = true) => {
     if (!isTauri()) {
-      announce("info", "Los selectores de archivos están disponibles al abrir OpusMate como aplicación de escritorio.");
+      announce("info", t("notice.desktopFiles"));
       return [];
     }
     try {
@@ -625,14 +660,14 @@ function App() {
       if (paths.length > 0) setConvertSource(paths[0]);
       return paths;
     } catch (error) {
-      announce("error", `No se pudieron elegir archivos: ${getErrorMessage(error)}`);
+      announce("error", t("notice.pickFilesError", { detail: errorText(error) }));
       return [];
     }
-  }, [addSources, announce]);
+  }, [addSources, announce, errorText, t]);
 
   const chooseFolder = useCallback(async (target: "source" | "output" = "source") => {
     if (!isTauri()) {
-      announce("info", "Los selectores de carpetas están disponibles en la aplicación de escritorio.");
+      announce("info", t("notice.desktopFolders"));
       return "";
     }
     try {
@@ -647,10 +682,10 @@ function App() {
       }
       return result;
     } catch (error) {
-      announce("error", `No se pudo elegir la carpeta: ${getErrorMessage(error)}`);
+      announce("error", t("notice.pickFolderError", { detail: errorText(error) }));
       return "";
     }
-  }, [addSources, announce]);
+  }, [addSources, announce, errorText, t]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -666,13 +701,13 @@ function App() {
         if (active) unlisten = stopListening;
         else stopListening();
       })
-      .catch((error: unknown) => announce("error", `No se pudo activar el arrastre de archivos: ${String(error)}`));
+      .catch((error: unknown) => announce("error", t("notice.dragError", { detail: errorText(error) })));
     return () => {
       active = false;
       unlisten?.();
       if (noticeTimer.current !== undefined) window.clearTimeout(noticeTimer.current);
     };
-  }, [addSources, announce]);
+  }, [addSources, announce, errorText, t]);
 
   async function validateField(key: string, value: string) {
     if (!value.trim()) {
@@ -680,18 +715,18 @@ function App() {
       return;
     }
     if (!isTauri()) {
-      setPathValidation((current) => ({ ...current, [key]: "Validación disponible en la aplicación de escritorio" }));
+      setPathValidation((current) => ({ ...current, [key]: t("validation.desktopOnly") }));
       return;
     }
     try {
       const validation = await invoke<PathValidation>("validate_manual_path", { path: value.trim() });
       const message = validation.exists
         ? validation.is_directory
-          ? "Carpeta disponible"
+          ? t("validation.folderAvailable")
           : validation.is_file
-            ? "Archivo disponible"
-            : "Ruta disponible"
-        : "No existe esa ruta";
+            ? t("validation.fileAvailable")
+            : t("validation.pathAvailable")
+        : t("validation.missing");
       setPathValidation((current) => ({ ...current, [key]: message }));
       if (validation.exists && key === "library" && validation.is_directory) {
         setFolder(value.trim());
@@ -703,7 +738,7 @@ function App() {
         void addSources([value.trim()]);
       }
     } catch (error) {
-      setPathValidation((current) => ({ ...current, [key]: getErrorMessage(error) }));
+      setPathValidation((current) => ({ ...current, [key]: errorText(error) }));
     }
   }
 
@@ -713,7 +748,7 @@ function App() {
     setConvertSource("");
     localStorage.removeItem(sourceFolderStorageKey);
     setResultPath("");
-    announce("info", "Selección compartida vaciada.");
+    announce("info", t("notice.selectionEmpty"));
   }
 
   async function selectRecent(path: string) {
@@ -723,11 +758,11 @@ function App() {
 
   async function scan() {
     if (!database) {
-      announce("info", "La carpeta de datos todavía se está preparando. Inténtalo de nuevo en un momento.");
+      announce("info", t("notice.dataPreparing"));
       return;
     }
     if (!folder.trim()) {
-      announce("error", "Indica la carpeta que quieres escanear.");
+      announce("error", t("notice.folderRequired"));
       return;
     }
     setBusy(true);
@@ -743,9 +778,9 @@ function App() {
       resetLibraryScroll();
     } catch (error) {
       if (isCancelledError(error)) {
-        announce("info", "Análisis de biblioteca cancelado.");
+        announce("info", t("notice.scanCancelled"));
       } else {
-        announce("error", `No se pudo completar el escaneo: ${getErrorMessage(error)}`);
+        announce("error", t("notice.scanError", { detail: errorText(error) }));
       }
     } finally {
       setBusy(false);
@@ -757,30 +792,30 @@ function App() {
       ? selection.paths
       : convertSource.trim() ? [convertSource.trim()] : [];
     if (sources.length === 0) {
-      announce("error", "Elige un archivo de audio de origen.");
+      announce("error", t("notice.inputMissing"));
       return;
     }
     if (!sameFolder && !outputFolder.trim()) {
-      announce("error", "Elige una carpeta de salida o activa la opción de carpeta /opus.");
+      announce("error", t("notice.outputRequired"));
       return;
     }
     if (bitrate === "custom" && (!Number.isInteger(customBitrate) || customBitrate < 64 || customBitrate > 256)) {
-      announce("error", "El bitrate personalizado debe estar entre 64 y 256 kbps.");
+      announce("error", t("notice.bitrateRange"));
       return;
     }
     if (convertNormalize && convertFormat === "opus" && (convertLufs < -30 || convertLufs > -5)) {
-      announce("error", "El objetivo de volumen debe estar entre -30 y -5 LUFS.");
+      announce("error", t("notice.lufsRange"));
       return;
     }
     if (!convertTemplate.trim()) {
-      announce("error", "Indica una plantilla de nombre para los archivos convertidos.");
+      announce("error", t("notice.templateRequired"));
       return;
     }
     const jobId = crypto.randomUUID();
     setActiveJob(jobId);
     setResultPath("");
     setConversionReport(null);
-    announce("info", `Conversión iniciada para ${sources.length.toLocaleString("es-ES")} archivo(s)…`);
+    announce("info", t("notice.conversionStarted", { count: sources.length }, sources.length));
     try {
       const result = await invoke<QueueResult>("convert_queue", {
         jobId,
@@ -802,14 +837,22 @@ function App() {
       if (firstOutput) setResultPath(firstOutput);
       if (result.items.some((item) => item.status === "converted")) setUndoAvailable(true);
       const issues = result.items.flatMap((item) => {
-        if (item.status === "converted" && !item.warning) return [];
+        const warnings = (item.warnings ?? []).map(translateMessage).filter(Boolean);
+        if (item.status === "converted" && warnings.length === 0 && !item.warning) return [];
+        const reason = item.error
+          ? translateMessage(item.error)
+          : warnings.length > 0
+            ? warnings.join(" · ")
+            : item.warning
+              ? item.warning
+              : item.status === "skipped"
+                ? t("convert.skippedNoDetail")
+                : t("convert.noDetail");
         return [{
           source: item.source,
           name: fileName(item.source),
           failed: item.status === "error",
-          reason: item.error
-            ?? item.warning
-            ?? (item.status === "skipped" ? "Omitido sin detalle." : "Sin detalle."),
+          reason,
         }];
       });
       const grouped = new Map<string, ConversionIssueGroup>();
@@ -833,9 +876,9 @@ function App() {
       });
     } catch (error) {
       if (isCancelledError(error)) {
-        announce("info", "Conversión cancelada.");
+        announce("info", t("notice.conversionCancelled"));
       } else {
-        announce("error", `No se pudo completar la conversión: ${getErrorMessage(error)}`);
+        announce("error", t("notice.convertError", { detail: errorText(error) }));
       }
     } finally {
       setActiveJob("");
@@ -846,9 +889,9 @@ function App() {
     if (!jobId) return;
     try {
       await invoke("cancel_operation", { jobId });
-      announce("info", "Cancelación solicitada…");
+      announce("info", t("notice.cancelRequested"));
     } catch (error) {
-      announce("error", `No se pudo cancelar: ${getErrorMessage(error)}`);
+      announce("error", t("notice.cancelError", { detail: errorText(error) }));
     }
   }
 
@@ -856,19 +899,22 @@ function App() {
     try {
       await invoke("undo_last_operation");
       setUndoAvailable(false);
-      announce("success", "Se deshizo la última operación.");
+      announce("success", t("notice.undoDone"));
     } catch (error) {
-      announce("error", `No se pudo deshacer: ${getErrorMessage(error)}`);
+      announce("error", t("notice.undoError", { detail: errorText(error) }));
     }
   }
 
   const commandEntries = [
-    ...sections.map(({ name }) => ({ label: `Abrir ${name}`, action: () => setSection(name) })),
-    { label: "Elegir archivos de audio", action: () => void chooseFiles(true) },
-    { label: "Analizar biblioteca", action: () => void scan() },
-    { label: "Iniciar conversión", action: () => void convert() },
-    { label: "Vaciar selección compartida", action: clearSelection },
-  ].filter((entry) => entry.label.toLocaleLowerCase().includes(commandQuery.trim().toLocaleLowerCase()));
+    ...sections.map(({ id }) => ({
+      label: t("command.open", { section: t(sectionLabels[id]) }),
+      action: () => setSection(id),
+    })),
+    { label: t("command.chooseFiles"), action: () => void chooseFiles(true) },
+    { label: t("command.scan"), action: () => void scan() },
+    { label: t("command.convert"), action: () => void convert() },
+    { label: t("command.clear"), action: clearSelection },
+  ].filter((entry) => entry.label.toLocaleLowerCase(locale).includes(commandQuery.trim().toLocaleLowerCase(locale)));
 
   const convertSources = selection.paths.length > 0
     ? selection.paths
@@ -883,57 +929,87 @@ function App() {
       ? `${parentDir(convertSources[0])}\\opus\\${outputExampleName}`
       : `${outputFolder.trim() || "…"}\\${outputExampleName}`
     : sameFolder
-      ? `Cada archivo se guardará en <origen>\\opus\\${outputExampleName}`
+      ? t("convert.eachFile", { name: outputExampleName })
       : outputFolder.trim()
         ? `${outputFolder.trim()}\\${outputExampleName}`
-        : "Elige la carpeta de salida para ver la ruta final.";
+        : t("convert.chooseOutputHint");
   const sourceFieldValue = selection.paths.length === 0
     ? convertSource
     : selection.paths.length === 1
-      ? "1 archivo seleccionado"
-      : `${selection.paths.length.toLocaleString("es-ES")} archivos seleccionados`;
+      ? t("convert.sourceSelectedOne")
+      : t("convert.sourceSelectedMany", { count: selection.paths.length }, selection.paths.length);
   const sourceFieldTitle = selection.paths.length > 0
-    ? `${selection.paths[0]}${selection.paths.length > 1 ? `\n… y ${(selection.paths.length - 1).toLocaleString("es-ES")} más` : ""}`
+    ? `${selection.paths[0]}${selection.paths.length > 1
+      ? `\n${t("convert.sourceMore", { count: selection.paths.length - 1 }, selection.paths.length - 1)}`
+      : ""}`
     : undefined;
+  const loadedMeta = `${t("library.loaded", { count: filteredTracks.length }, filteredTracks.length)}${
+    stats ? t("library.totalSuffix", { count: stats.total }, stats.total) : ""
+  }${loadingTracks ? t("library.loading") : ""}${
+    selectedTrackPaths.length
+      ? t("library.selectedSuffix", { count: selectedTrackPaths.length }, selectedTrackPaths.length)
+      : ""
+  }`;
+  const queueText = selection.paths.length
+    ? t("convert.queue", { count: selection.paths.length }, selection.paths.length)
+    : convertSources.length
+      ? t("convert.queue", { count: convertSources.length }, convertSources.length)
+      : t("convert.queueEmpty");
 
   return (
     <main className="app-shell">
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark"><AudioLines size={21} /></div>
-          <div><strong>opusmate</strong><small>Audio, en orden.</small></div>
+          <div><strong>{t("app.brand")}</strong><small>{t("app.tagline")}</small></div>
         </div>
-        <div className="side-label">ESPACIO DE TRABAJO</div>
-        <nav aria-label="Secciones principales">
-          {sections.map(({ name, icon: Icon }) => (
+        <div className="side-label">{t("app.workspace")}</div>
+        <nav aria-label={t("nav.aria")}>
+          {sections.map(({ id, icon: Icon }) => (
             <button
-              className={`nav-item ${section === name ? "active" : ""}`}
-              key={name}
-              onClick={() => setSection(name)}
-              aria-current={section === name ? "page" : undefined}
+              className={`nav-item ${section === id ? "active" : ""}`}
+              key={id}
+              onClick={() => setSection(id)}
+              aria-current={section === id ? "page" : undefined}
             >
               <Icon size={18} strokeWidth={1.8} />
-              <span>{name}</span>
-              {name === "Biblioteca" && stats?.total ? (
-                <span className="nav-count">{stats.total.toLocaleString("es-ES")}</span>
+              <span>{t(sectionLabels[id])}</span>
+              {id === "library" && stats?.total ? (
+                <span className="nav-count">{formatNumber(stats.total)}</span>
               ) : null}
             </button>
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="storage-label"><span>Tu colección</span><span>{stats && stats.total > 0 ? `${stats.total.toLocaleString("es-ES")} pistas` : "— pistas"}</span></div>
+          <div className="storage-label">
+            <span>{t("app.collection")}</span>
+            <span>{t("app.tracks", { count: stats?.total ?? 0 }, stats?.total ?? 0)}</span>
+          </div>
           <div className="storage-track"><i style={{ width: stats && stats.total > 0 ? "100%" : "4%" }} /></div>
-          <div className="sidebar-foot"><ListMusic size={15} />{stats && stats.total > 0 ? formatBytes(stats.total_bytes) : "Biblioteca local"}</div>
+          <div className="sidebar-foot">
+            <ListMusic size={15} />
+            {stats && stats.total > 0 ? formatBytes(stats.total_bytes) : t("app.localLibrary")}
+          </div>
         </div>
       </aside>
 
       <section className="workspace">
         <header className="topbar">
-          <div className="breadcrumbs">OpusMate <span>/</span> {section}</div>
+          <div className="breadcrumbs">OpusMate <span>/</span> {t(sectionLabels[section])}</div>
           <div className="topbar-actions">
-            {undoAvailable && <button className="command-shortcut" onClick={() => void undoLastOperation()} title="Deshacer la última operación"><RotateCcw size={13} /> Deshacer</button>}
+            {undoAvailable && (
+              <button
+                className="command-shortcut"
+                onClick={() => void undoLastOperation()}
+                title={t("topbar.undoTitle")}
+              >
+                <RotateCcw size={13} /> {t("topbar.undo")}
+              </button>
+            )}
             <button className="command-shortcut" onClick={() => { setCommandQuery(""); setCommandIndex(0); setCommandOpen(true); }}>Ctrl K</button>
-            <span className="selection-badge"><FileAudio2 size={15} /> {selection.valid_files.toLocaleString("es-ES")} archivos</span>
+            <span className="selection-badge">
+              <FileAudio2 size={15} /> {t("topbar.files", { count: selection.valid_files }, selection.valid_files)}
+            </span>
           </div>
         </header>
 
@@ -946,19 +1022,19 @@ function App() {
           >
             <div className="page-heading">
               <div>
-                <div className="eyebrow">TU MÚSICA, SIN RUIDO</div>
-                <h1>{section}</h1>
-                <p className="subtitle">{descriptions[section]}</p>
+                <div className="eyebrow">{t("app.eyebrow")}</div>
+                <h1>{t(sectionLabels[section])}</h1>
+                <p className="subtitle">{t(sectionDescriptions[section])}</p>
               </div>
-              {section === "Convertir" && (
+              {section === "convert" && (
                 <button className="button-primary" onClick={convert} disabled={Boolean(activeJob)} aria-busy={Boolean(activeJob)}>
                   {activeJob ? <span className="button-spinner" aria-hidden="true" /> : <AudioLines size={17} />}
-                  {activeJob ? "Convirtiendo…" : "Iniciar conversión"}
+                  {activeJob ? t("convert.converting") : t("convert.start")}
                 </button>
               )}
             </div>
 
-            {section !== "Biblioteca" && (
+            {section !== "library" && (
               <SelectionPanel
                 summary={selection}
                 recentFolders={recentFolders}
@@ -970,18 +1046,18 @@ function App() {
               />
             )}
 
-            {section === "Biblioteca" ? (
+            {section === "library" ? (
               <>
                 <div className="library-import">
                   <div className="scan-icon"><Library size={19} /></div>
                   <div className="scan-copy">
-                    <strong>Añade música y analiza tu biblioteca</strong>
-                    <span>Elige la carpeta con el explorador o suelta archivos y carpetas aquí. Solo se analizan archivos nuevos o modificados.</span>
+                    <strong>{t("library.addTitle")}</strong>
+                    <span>{t("library.addSubtitle")}</span>
                   </div>
                   <PathField
-                    label="Carpeta de biblioteca"
+                    label={t("library.folderLabel")}
                     value={folder}
-                    placeholder="Ruta de la carpeta de música…"
+                    placeholder={t("library.folderPlaceholder")}
                     validation={pathValidation.library}
                     onChange={setFolder}
                     onBlur={() => void validateField("library", folder)}
@@ -990,28 +1066,65 @@ function App() {
                   />
                   <button className="button-primary" onClick={() => void scan()} disabled={busy} aria-busy={busy}>
                     {busy ? <span className="button-spinner" aria-hidden="true" /> : <FolderOpen size={17} />}
-                    {busy ? "Analizando…" : "Analizar biblioteca"}
+                    {busy ? t("library.analyzing") : t("library.analyze")}
                   </button>
                 </div>
 
                 <div className="stats-grid">
-                  <StatCard label="Pistas en biblioteca" value={stats && stats.total > 0 ? stats.total.toLocaleString("es-ES") : "—"} meta="Índice local" />
-                  <StatCard label="Ya convertidas" value={stats && stats.total > 0 ? stats.converted.toLocaleString("es-ES") : "—"} meta="Listas en salida" />
-                  <StatCard label="Por revisar" value={stats && stats.total > 0 ? stats.pending.toLocaleString("es-ES") : "—"} meta="Pendientes de conversión" />
                   <StatCard
-                    label="Espacio ocupado"
+                    label={t("stat.tracks")}
+                    value={stats && stats.total > 0 ? formatNumber(stats.total) : "—"}
+                    meta={t("stat.tracksMeta")}
+                  />
+                  <StatCard
+                    label={t("stat.converted")}
+                    value={stats && stats.total > 0 ? formatNumber(stats.converted) : "—"}
+                    meta={t("stat.convertedMeta")}
+                  />
+                  <StatCard
+                    label={t("stat.pending")}
+                    value={stats && stats.total > 0 ? formatNumber(stats.pending) : "—"}
+                    meta={t("stat.pendingMeta")}
+                  />
+                  <StatCard
+                    label={t("stat.size")}
                     value={stats && stats.total > 0 ? formatBytes(stats.total_bytes) : "—"}
-                    meta="Tamaño de originales"
+                    meta={t("stat.sizeMeta")}
                   />
                 </div>
 
                 <div className="table-card">
                   <div className="table-heading">
-                    <div><h2>Tu colección</h2><span>{filteredTracks.length.toLocaleString("es-ES")} cargadas{stats ? ` · ${stats.total.toLocaleString("es-ES")} en total` : ""}{loadingTracks ? " · cargando…" : ""}{selectedTrackPaths.length ? ` · ${selectedTrackPaths.length} seleccionadas` : ""}</span></div>
-                    <label className="library-filter">Filtro<select value={libraryFilter} onChange={(event) => { setLibraryFilter(event.target.value); resetLibraryScroll(); }}><option value="all">Todas</option><option value="cover">Con carátula</option><option value="no-cover">Sin carátula</option><option value="warning">Con avisos</option><option value="converted">Convertidas</option></select></label>
+                    <div>
+                      <h2>{t("library.collection")}</h2>
+                      <span>{loadedMeta}</span>
+                    </div>
+                    <label className="library-filter">
+                      {t("library.filter")}
+                      <select
+                        value={libraryFilter}
+                        onChange={(event) => {
+                          setLibraryFilter(event.target.value);
+                          resetLibraryScroll();
+                        }}
+                      >
+                        <option value="all">{t("library.filter.all")}</option>
+                        <option value="cover">{t("library.filter.cover")}</option>
+                        <option value="no-cover">{t("library.filter.noCover")}</option>
+                        <option value="warning">{t("library.filter.warning")}</option>
+                        <option value="converted">{t("library.filter.converted")}</option>
+                      </select>
+                    </label>
                     <label className="search-box">
                       <Search size={16} />
-                      <input value={search} onChange={(event) => { setSearch(event.target.value); resetLibraryScroll(); }} placeholder="Buscar pistas…" />
+                      <input
+                        value={search}
+                        onChange={(event) => {
+                          setSearch(event.target.value);
+                          resetLibraryScroll();
+                        }}
+                        placeholder={t("library.searchPlaceholder")}
+                      />
                     </label>
                   </div>
                   <div
@@ -1025,11 +1138,25 @@ function App() {
                   >
                     <table>
                       <thead><tr>
-                        <th><input type="checkbox" aria-label="Seleccionar pistas visibles" checked={filteredTracks.length > 0 && filteredTracks.every((track) => selectedTrackSet.has(track.path))} onChange={(event) => setSelectedTrackPaths((current) => event.target.checked ? [...new Set([...current, ...filteredTracks.map((track) => track.path)])] : current.filter((path) => !filteredTracks.some((track) => track.path === path)))} /></th>
-                        <th><button className="table-sort" onClick={() => { setSortField("title"); setSortAscending((current) => sortField === "title" ? !current : true); resetLibraryScroll(); }}>PISTA ↕</button></th>
-                        <th><button className="table-sort" onClick={() => { setSortField("artist"); setSortAscending((current) => sortField === "artist" ? !current : true); resetLibraryScroll(); }}>ARTISTA ↕</button></th>
-                        <th><button className="table-sort" onClick={() => { setSortField("album"); setSortAscending((current) => sortField === "album" ? !current : true); resetLibraryScroll(); }}>ÁLBUM ↕</button></th>
-                        <th>PORTADA</th><th>BITRATE</th><th>AVISOS</th><th>UBICACIÓN</th>
+                        <th>
+                          <input
+                            type="checkbox"
+                            aria-label={t("library.selectVisible")}
+                            checked={filteredTracks.length > 0 && filteredTracks.every((track) => selectedTrackSet.has(track.path))}
+                            onChange={(event) => setSelectedTrackPaths((current) =>
+                              event.target.checked
+                                ? [...new Set([...current, ...filteredTracks.map((track) => track.path)])]
+                                : current.filter((path) => !filteredTracks.some((track) => track.path === path)),
+                            )}
+                          />
+                        </th>
+                        <th><button className="table-sort" onClick={() => { setSortField("title"); setSortAscending((current) => sortField === "title" ? !current : true); resetLibraryScroll(); }}>{t("table.track")} ↕</button></th>
+                        <th><button className="table-sort" onClick={() => { setSortField("artist"); setSortAscending((current) => sortField === "artist" ? !current : true); resetLibraryScroll(); }}>{t("table.artist")} ↕</button></th>
+                        <th><button className="table-sort" onClick={() => { setSortField("album"); setSortAscending((current) => sortField === "album" ? !current : true); resetLibraryScroll(); }}>{t("table.album")} ↕</button></th>
+                        <th>{t("table.cover")}</th>
+                        <th>{t("table.bitrate")}</th>
+                        <th>{t("table.warnings")}</th>
+                        <th>{t("table.location")}</th>
                       </tr></thead>
                       <tbody>
                         {visibleTrackWindow.top > 0 && <tr aria-hidden="true" className="virtual-spacer"><td colSpan={8} style={{ height: visibleTrackWindow.top, padding: 0 }} /></tr>}
@@ -1046,32 +1173,43 @@ function App() {
                       </tbody>
                     </table>
                     {filteredTracks.length === 0 && (
-                      <div className="empty-state"><Library size={26} /><strong>{loadingTracks ? "Cargando pistas…" : search ? "No hay resultados" : "Tu biblioteca empieza aquí"}</strong><span>{search ? "Prueba con otro artista, título, álbum o ruta." : "Elige una carpeta o añade audio para crear el índice local."}</span></div>
+                      <div className="empty-state">
+                        <Library size={26} />
+                        <strong>{loadingTracks ? t("library.emptyLoading") : search ? t("library.emptyNoResults") : t("library.emptyStart")}</strong>
+                        <span>{search ? t("library.emptyNoResultsHint") : t("library.emptyStartHint")}</span>
+                      </div>
                     )}
                   </div>
                 </div>
-                <FeatureWorkbench section="Biblioteca" paths={selectedTrackPaths.length ? selectedTrackPaths : selection.paths} settings={appSettings} onUndoAvailabilityChange={setUndoAvailable} onNotice={announce} />
+                <FeatureWorkbench
+                  section="library"
+                  paths={selectedTrackPaths.length ? selectedTrackPaths : selection.paths}
+                  settings={appSettings}
+                  onUndoAvailabilityChange={setUndoAvailable}
+                  onNotice={announce}
+                />
               </>
-            ) : section === "Convertir" ? (
+            ) : section === "convert" ? (
               <div className="convert-panel">
                 <div className="convert-intro">
                   <div className="convert-icon"><AudioLines size={22} /></div>
-                  <div><strong>Convierte sin sobrescribir el original</strong><span>El archivo de origen puede proceder de cualquier sección.</span></div>
+                  <div><strong>{t("convert.introTitle")}</strong><span>{t("convert.introSubtitle")}</span></div>
                 </div>
                 <div className="convert-fields">
                   <PathField
-                    label="Archivo de origen"
+                    label={t("convert.sourceLabel")}
                     value={sourceFieldValue}
                     title={sourceFieldTitle}
                     readOnly={selection.paths.length > 0}
-                    placeholder="Elige o escribe la ruta del audio…"
+                    placeholder={t("convert.sourcePlaceholder")}
                     validation={selection.paths.length > 0 ? undefined : pathValidation.convertSource}
                     onChange={setConvertSource}
                     onBlur={() => void validateField("convertSource", convertSource)}
                     onChooseFiles={() => void chooseFiles(true)}
                     onChooseFolder={() => void chooseFolder("source")}
                   />
-                  <label className="output-mode">Carpeta de salida
+                  <label className="output-mode">
+                    {t("convert.outputMode")}
                     <select
                       value={sameFolder ? "adjacent" : "custom"}
                       onChange={(event) => {
@@ -1080,15 +1218,15 @@ function App() {
                         localStorage.setItem(sameFolderStorageKey, String(nextSameFolder));
                       }}
                     >
-                      <option value="adjacent">Junto al origen, en una subcarpeta /opus</option>
-                      <option value="custom">Otra carpeta</option>
+                      <option value="adjacent">{t("convert.outputAdjacent")}</option>
+                      <option value="custom">{t("convert.outputCustom")}</option>
                     </select>
                   </label>
                   {!sameFolder && (
                     <PathField
-                      label="Carpeta de destino"
+                      label={t("convert.outputFolderLabel")}
                       value={outputFolder}
-                      placeholder="Elige la carpeta donde guardar los Opus…"
+                      placeholder={t("convert.outputFolderPlaceholder")}
                       validation={pathValidation.output}
                       picker="folder"
                       onChange={(value) => {
@@ -1099,44 +1237,92 @@ function App() {
                       onChooseFolder={() => void chooseFolder("output")}
                     />
                   )}
-                  <p className="output-preview" title={outputPreview}>Ruta final: <code>{outputPreview}</code></p>
-                  <label>Formato<select value={convertFormat} onChange={(event) => setConvertFormat(event.target.value)}><option value="opus">Opus</option><option value="mp3">MP3</option><option value="aac">AAC</option><option value="flac">FLAC</option></select></label>
-                  <label>Calidad<select value={bitrate} onChange={(event) => setBitrate(event.target.value)}><option value="auto">Auto (sin superar el original)</option>{[64, 96, 128, 160, 192, 256].map((rate) => <option key={rate} value={rate}>{rate} kbps</option>)}<option value="custom">Personalizado</option></select></label>
-                  {bitrate === "custom" && <label>Bitrate personalizado<input type="number" min={64} max={256} value={customBitrate} onChange={(event) => setCustomBitrate(Number(event.target.value))} /></label>}
+                  <p className="output-preview" title={outputPreview}>
+                    {t("convert.finalPath")} <code>{outputPreview}</code>
+                  </p>
+                  <label>
+                    {t("convert.format")}
+                    <select value={convertFormat} onChange={(event) => setConvertFormat(event.target.value)}>
+                      <option value="opus">Opus</option>
+                      <option value="mp3">MP3</option>
+                      <option value="aac">AAC</option>
+                      <option value="flac">FLAC</option>
+                    </select>
+                  </label>
+                  <label>
+                    {t("convert.quality")}
+                    <select value={bitrate} onChange={(event) => setBitrate(event.target.value)}>
+                      <option value="auto">{t("convert.qualityAuto")}</option>
+                      {[64, 96, 128, 160, 192, 256].map((rate) => <option key={rate} value={rate}>{rate} kbps</option>)}
+                      <option value="custom">{t("convert.qualityCustom")}</option>
+                    </select>
+                  </label>
+                  {bitrate === "custom" && (
+                    <label>
+                      {t("convert.customBitrate")}
+                      <input type="number" min={64} max={256} value={customBitrate} onChange={(event) => setCustomBitrate(Number(event.target.value))} />
+                    </label>
+                  )}
                   <fieldset className="convert-options">
-                    <legend>Opciones</legend>
-                    <label className="field-check"><input type="checkbox" checked={convertNormalize} disabled={convertFormat !== "opus"} onChange={(event) => setConvertNormalize(event.target.checked)} />Normalizar volumen (R128){convertFormat !== "opus" ? " · solo Opus" : ""}</label>
-                    <label className="option-inline">Objetivo LUFS<input type="number" min={-30} max={-5} step={1} value={convertLufs} disabled={!convertNormalize || convertFormat !== "opus"} onChange={(event) => setConvertLufs(Number(event.target.value))} /></label>
-                    <label className="field-check"><input type="checkbox" checked={convertCleanTags} onChange={(event) => setConvertCleanTags(event.target.checked)} />Limpiar marcas de agua en nombre y etiquetas</label>
-                    <label className="field-check"><input type="checkbox" checked={convertCovers} onChange={(event) => setConvertCovers(event.target.checked)} />Conservar carátulas</label>
-                    <label className="option-template">Plantilla de nombre<input value={convertTemplate} onChange={(event) => setConvertTemplate(event.target.value)} placeholder="{artist} - {title}" /></label>
+                    <legend>{t("convert.options")}</legend>
+                    <label className="field-check">
+                      <input type="checkbox" checked={convertNormalize} disabled={convertFormat !== "opus"} onChange={(event) => setConvertNormalize(event.target.checked)} />
+                      {t("convert.normalize")}{convertFormat !== "opus" ? t("convert.opusOnly") : ""}
+                    </label>
+                    <label className="option-inline">
+                      {t("convert.lufs")}
+                      <input type="number" min={-30} max={-5} step={1} value={convertLufs} disabled={!convertNormalize || convertFormat !== "opus"} onChange={(event) => setConvertLufs(Number(event.target.value))} />
+                    </label>
+                    <label className="field-check">
+                      <input type="checkbox" checked={convertCleanTags} onChange={(event) => setConvertCleanTags(event.target.checked)} />
+                      {t("convert.cleanTags")}
+                    </label>
+                    <label className="field-check">
+                      <input type="checkbox" checked={convertCovers} onChange={(event) => setConvertCovers(event.target.checked)} />
+                      {t("convert.keepCovers")}
+                    </label>
+                    <label className="option-template">
+                      {t("convert.template")}
+                      <input value={convertTemplate} onChange={(event) => setConvertTemplate(event.target.value)} placeholder="{artist} - {title}" />
+                    </label>
                   </fieldset>
                 </div>
                 {opusSourceCount > 0 && (
                   <p className="convert-hint">
                     {opusSourceCount === 1
-                      ? "1 archivo ya está en Opus; se omitirá si no reduce el bitrate para no perder calidad."
-                      : `${opusSourceCount.toLocaleString("es-ES")} archivos ya están en Opus; se omitirán si no reducen el bitrate para no perder calidad.`}
+                      ? t("convert.opusHintOne")
+                      : t("convert.opusHintMany", { count: opusSourceCount }, opusSourceCount)}
                   </p>
                 )}
                 <div className="convert-footer">
-                  <span>{selection.paths.length ? `${selection.paths.length.toLocaleString("es-ES")} archivos en cola. ` : "Un archivo en cola. "}La última carpeta de salida se recuerda automáticamente.</span>
-                  {activeJob && <button className="button-secondary" onClick={() => void cancelConversion()}><Trash2 size={15} /> Cancelar</button>}
+                  <span>{queueText} {t("convert.queueRemember")}</span>
+                  {activeJob && (
+                    <button className="button-secondary" onClick={() => void cancelConversion()}>
+                      <Trash2 size={15} /> {t("convert.cancel")}
+                    </button>
+                  )}
                 </div>
                 {conversionReport && (
                   <div className={`conversion-report ${conversionReport.failed > 0 ? "has-errors" : conversionReport.converted > 0 ? "" : "is-info"}`} role="status">
                     <div className="conversion-report-head">
-                      <strong>{conversionReport.converted.toLocaleString("es-ES")} convertidos</strong>
-                      <span>{conversionReport.skipped.toLocaleString("es-ES")} omitidos</span>
-                      <span className={conversionReport.failed > 0 ? "conversion-failed" : ""}>{conversionReport.failed.toLocaleString("es-ES")} fallidos</span>
+                      <strong>{t("convert.report.converted", { count: conversionReport.converted }, conversionReport.converted)}</strong>
+                      <span>{t("convert.report.skipped", { count: conversionReport.skipped }, conversionReport.skipped)}</span>
+                      <span className={conversionReport.failed > 0 ? "conversion-failed" : ""}>
+                        {t("convert.report.failed", { count: conversionReport.failed }, conversionReport.failed)}
+                      </span>
                       {conversionReport.converted > 0 && conversionReport.sourceBytes > 0 && (
-                        <span className="conversion-savings" title="Tamaño original frente al resultado convertido">
-                          Antes: {formatBytes(conversionReport.sourceBytes)}
-                          {" · Después: "}{formatBytes(conversionReport.outputBytes)}
-                          {" · Ahorro: "}{formatBytes(Math.max(0, conversionReport.sourceBytes - conversionReport.outputBytes))}
-                          {" ("}
-                          {((Math.max(0, conversionReport.sourceBytes - conversionReport.outputBytes) / conversionReport.sourceBytes) * 100).toFixed(1)}
-                          {" %)"}
+                        <span className="conversion-savings" title={t("convert.report.savingsTitle")}>
+                          {t("convert.report.before", { size: formatBytes(conversionReport.sourceBytes) })}
+                          {" · "}{t("convert.report.after", { size: formatBytes(conversionReport.outputBytes) })}
+                          {" · "}{t("convert.report.saving", {
+                            size: formatBytes(Math.max(0, conversionReport.sourceBytes - conversionReport.outputBytes)),
+                          })}
+                          {" "}{t("convert.report.percent", {
+                            percent: formatNumber(
+                              (Math.max(0, conversionReport.sourceBytes - conversionReport.outputBytes) / conversionReport.sourceBytes) * 100,
+                              { maximumFractionDigits: 1 },
+                            ),
+                          })}
                         </span>
                       )}
                     </div>
@@ -1151,7 +1337,9 @@ function App() {
                           ) : (
                             <details className="conversion-group" key={`${group.failed}-${group.reason}`}>
                               <summary>
-                                <strong className={group.failed ? "conversion-failed" : ""}>{group.items.length.toLocaleString("es-ES")} archivos:</strong>
+                                <strong className={group.failed ? "conversion-failed" : ""}>
+                                  {t("convert.report.files", { count: group.items.length }, group.items.length)}
+                                </strong>
                                 <span className="conversion-issue-reason">{group.reason}</span>
                               </summary>
                               <ul>
@@ -1167,20 +1355,26 @@ function App() {
                   </div>
                 )}
                 {conversionReport?.resultFolder && (
-                  <button className="result-link" title={conversionReport.resultFolder} onClick={() => void invoke("show_in_explorer", { path: conversionReport.resultFolder }).catch((error: unknown) => announce("error", getErrorMessage(error)))}>
-                    <FolderOpen size={16} /> Abrir carpeta de salida
+                  <button className="result-link" title={conversionReport.resultFolder} onClick={() => void invoke("show_in_explorer", { path: conversionReport.resultFolder }).catch((error: unknown) => announce("error", errorText(error)))}>
+                    <FolderOpen size={16} /> {t("convert.openOutput")}
                   </button>
                 )}
                 {!conversionReport?.resultFolder && resultPath && (
-                  <button className="result-link" onClick={() => void invoke("show_in_explorer", { path: resultPath }).catch((error: unknown) => announce("error", getErrorMessage(error)))}>
-                    <FolderOpen size={16} /> Mostrar resultado en el explorador
+                  <button className="result-link" onClick={() => void invoke("show_in_explorer", { path: resultPath }).catch((error: unknown) => announce("error", errorText(error)))}>
+                    <FolderOpen size={16} /> {t("convert.showResult")}
                   </button>
                 )}
               </div>
-            ) : section === "Ajustes" ? (
+            ) : section === "settings" ? (
               <SettingsPanel onNotice={announce} onSettingsSaved={applySettings} onCheckUpdates={() => checkForUpdates(true)} />
             ) : (
-              <FeatureWorkbench section={section} paths={selection.paths} settings={appSettings} onUndoAvailabilityChange={setUndoAvailable} onNotice={announce} />
+              <FeatureWorkbench
+                section={section}
+                paths={selection.paths}
+                settings={appSettings}
+                onUndoAvailabilityChange={setUndoAvailable}
+                onNotice={announce}
+              />
             )}
           </motion.div>
         </div>
@@ -1205,7 +1399,11 @@ function App() {
       {dragging && (
         <AnimatePresence>
           <motion.div className="drag-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="drag-card"><FileAudio2 size={28} /><strong>Suelta aquí</strong><span>Los archivos estarán disponibles en todas las secciones</span></div>
+            <div className="drag-card">
+              <FileAudio2 size={28} />
+              <strong>{t("selection.dragTitle")}</strong>
+              <span>{t("selection.dragSubtitle")}</span>
+            </div>
           </motion.div>
         </AnimatePresence>
       )}
@@ -1213,16 +1411,38 @@ function App() {
         {commandOpen && (
           <motion.div className="command-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={(event) => { if (event.target === event.currentTarget) setCommandOpen(false); }}>
             <motion.div className="command-palette" initial={{ opacity: 0, y: -8, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6 }}>
-              <label><Search size={17} /><input ref={commandInput} value={commandQuery} onChange={(event) => { setCommandQuery(event.target.value); setCommandIndex(0); }} onKeyDown={(event) => {
-                if (event.key === "ArrowDown" && commandEntries.length) { event.preventDefault(); setCommandIndex((index) => (index + 1) % commandEntries.length); }
-                if (event.key === "ArrowUp" && commandEntries.length) { event.preventDefault(); setCommandIndex((index) => (index - 1 + commandEntries.length) % commandEntries.length); }
-                if (event.key === "Enter" && commandEntries[commandIndex]) { commandEntries[commandIndex].action(); setCommandOpen(false); }
-              }} placeholder="¿Qué quieres hacer?" /></label>
+              <label>
+                <Search size={17} />
+                <input
+                  ref={commandInput}
+                  value={commandQuery}
+                  onChange={(event) => { setCommandQuery(event.target.value); setCommandIndex(0); }}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowDown" && commandEntries.length) { event.preventDefault(); setCommandIndex((index) => (index + 1) % commandEntries.length); }
+                    if (event.key === "ArrowUp" && commandEntries.length) { event.preventDefault(); setCommandIndex((index) => (index - 1 + commandEntries.length) % commandEntries.length); }
+                    if (event.key === "Enter" && commandEntries[commandIndex]) { commandEntries[commandIndex].action(); setCommandOpen(false); }
+                  }}
+                  placeholder={t("command.placeholder")}
+                />
+              </label>
               <div className="command-results">
-                {commandEntries.map((entry, index) => <button className={index === commandIndex ? "active" : ""} key={entry.label} onMouseEnter={() => setCommandIndex(index)} onClick={() => { entry.action(); setCommandOpen(false); }}><span>{entry.label}</span><kbd>↵</kbd></button>)}
-                {commandEntries.length === 0 && <span className="command-empty">No hay comandos coincidentes.</span>}
+                {commandEntries.map((entry, index) => (
+                  <button
+                    className={index === commandIndex ? "active" : ""}
+                    key={entry.label}
+                    onMouseEnter={() => setCommandIndex(index)}
+                    onClick={() => { entry.action(); setCommandOpen(false); }}
+                  >
+                    <span>{entry.label}</span><kbd>↵</kbd>
+                  </button>
+                ))}
+                {commandEntries.length === 0 && <span className="command-empty">{t("command.empty")}</span>}
               </div>
-              <footer><span>↑↓ para navegar</span><span>Enter para abrir</span><kbd>Esc</kbd></footer>
+              <footer>
+                <span>{t("command.navigate")}</span>
+                <span>{t("command.enter")}</span>
+                <kbd>Esc</kbd>
+              </footer>
             </motion.div>
           </motion.div>
         )}
@@ -1232,11 +1452,20 @@ function App() {
           <motion.div className="guide-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <motion.section className="guide-card" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
               <div className="guide-icon"><AudioLines size={22} /></div>
-              <div className="eyebrow">BIENVENIDO A OPUSMATE</div>
-              <h2>Tu música, en tres pasos</h2>
-              <ol><li><strong>Añade</strong> archivos o una carpeta desde cualquier sección.</li><li><strong>Analiza</strong> cambios y revisa la vista previa antes de tocar nada.</li><li><strong>Aplica</strong> con confirmación; deshaz la última operación cuando sea necesario.</li></ol>
-              <p>Atajos: <kbd>Ctrl K</kbd> abre la paleta y <kbd>Ctrl 1–8</kbd> cambia de sección.</p>
-              <button className="button-primary" onClick={() => { localStorage.setItem(onboardingStorageKey, "true"); setShowGuide(false); }}>Empezar</button>
+              <div className="eyebrow">{t("guide.eyebrow")}</div>
+              <h2>{t("guide.title")}</h2>
+              <ol>
+                <li><strong>{t("guide.addLabel")}</strong> {t("guide.addText")}</li>
+                <li><strong>{t("guide.analyzeLabel")}</strong> {t("guide.analyzeText")}</li>
+                <li><strong>{t("guide.applyLabel")}</strong> {t("guide.applyText")}</li>
+              </ol>
+              <p>
+                {t("guide.shortcutsPrefix")} <kbd>Ctrl K</kbd> {t("guide.shortcutsPalette")}{" "}
+                <kbd>Ctrl 1–8</kbd> {t("guide.shortcutsSections")}
+              </p>
+              <button className="button-primary" onClick={() => { localStorage.setItem(onboardingStorageKey, "true"); setShowGuide(false); }}>
+                {t("guide.start")}
+              </button>
             </motion.section>
           </motion.div>
         )}
@@ -1253,7 +1482,7 @@ function App() {
             {notice.text}
             {notice.undo && (
               <button className="toast-action" onClick={() => void undoLastOperation()}>
-                <RotateCcw size={14} /> Deshacer
+                <RotateCcw size={14} /> {t("topbar.undo")}
               </button>
             )}
           </motion.div>
@@ -1274,21 +1503,48 @@ const TrackRow = memo(function TrackRow({
   onToggle: (path: string, checked: boolean) => void;
   onShow: (path: string) => void;
 }) {
+  const { t, formatNumber } = useI18n();
+  const name = track.title || track.path;
   return (
     <tr>
-      <td><input type="checkbox" checked={selected} onChange={(event) => onToggle(track.path, event.target.checked)} aria-label={`Seleccionar ${track.title || track.path}`} /></td>
-      <td><div className="track-cell" title={track.path}><div className="track-art"><AudioLines size={15} /></div><div><strong>{track.title || "Título desconocido"}</strong><small>{track.artist || "Artista desconocido"}</small></div></div></td>
+      <td>
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={(event) => onToggle(track.path, event.target.checked)}
+          aria-label={t("table.selectTrack", { name })}
+        />
+      </td>
+      <td>
+        <div className="track-cell" title={track.path}>
+          <div className="track-art"><AudioLines size={15} /></div>
+          <div>
+            <strong>{track.title || t("track.unknownTitle")}</strong>
+            <small>{track.artist || t("track.unknownArtist")}</small>
+          </div>
+        </div>
+      </td>
       <td>{track.artist || "—"}</td>
       <td>{track.album || "—"}</td>
-      <td><span className={`cover-pill ${track.has_cover ? "yes" : ""}`}>{track.has_cover ? "Sí" : "No"}</span></td>
-      <td>{track.bitrate_kbps ? `${track.bitrate_kbps} kbps` : "—"}</td>
-      <td>{track.warning ? <span className="warning-dot" title={track.warning}>Aviso</span> : "—"}</td>
-      <td><button className="table-action" title="Mostrar en el explorador" aria-label={`Mostrar ${track.title || track.path} en el explorador`} onClick={() => onShow(track.path)}><FolderOpen size={15} /></button></td>
+      <td><span className={`cover-pill ${track.has_cover ? "yes" : ""}`}>{track.has_cover ? t("table.yes") : t("table.no")}</span></td>
+      <td>{track.bitrate_kbps ? `${formatNumber(track.bitrate_kbps)} kbps` : "—"}</td>
+      <td>{track.warning ? <span className="warning-dot" title={track.warning}>{t("table.warning")}</span> : "—"}</td>
+      <td>
+        <button
+          className="table-action"
+          title={t("table.showInExplorer")}
+          aria-label={t("table.showTrack", { name })}
+          onClick={() => onShow(track.path)}
+        >
+          <FolderOpen size={15} />
+        </button>
+      </td>
     </tr>
   );
 });
 
 function TaskBar() {
+  const { t, translateMessage, formatNumber, formatBytes, formatDuration } = useI18n();
   const [task, setTask] = useState<TaskEvent | null>(null);
   const [visible, setVisible] = useState(false);
   const [stalled, setStalled] = useState(false);
@@ -1343,21 +1599,25 @@ function TaskBar() {
 
   if (!visible || !task || task.stage !== "running") return null;
   const current = task.current ? fileName(task.current) : "";
-  const step = task.step || "Preparando…";
-  const detail = current || (stalled ? `${step} · todavía trabajando…` : step);
+  const step = t(task.step || "progress.preparing");
+  const detail = current || (stalled ? t("task.working", { step }) : step);
+  const taskName = t(task.task);
+  const summary = translateMessage(task.summary);
 
   return (
     <div className="global-task" role="status" aria-live="polite">
       <div className="global-task-head">
-        <span className="global-task-name"><AudioLines size={15} /> {task.task}</span>
+        <span className="global-task-name"><AudioLines size={15} /> {taskName}</span>
         <span className="global-task-count">
-          {task.done.toLocaleString("es-ES")} / {task.total.toLocaleString("es-ES")}
-          {" · "}{Math.round(task.percent)} %
+          {formatNumber(task.done)} / {formatNumber(task.total)}
+          {" · "}{formatNumber(Math.round(task.percent))} %
         </span>
         <span className="global-task-eta">
           {task.speedPerSecond > 0 ? `${formatBytes(task.speedPerSecond)}/s` : "—"}
           {" · "}
-          {task.etaSeconds !== null ? `${formatDuration(task.etaSeconds)} restantes` : "Calculando…"}
+          {task.etaSeconds !== null
+            ? t("task.remaining", { duration: formatDuration(task.etaSeconds) })
+            : t("task.calculating")}
         </span>
         <button
           className="global-task-cancel"
@@ -1367,24 +1627,17 @@ function TaskBar() {
             void invoke("cancel_operation", { jobId: task.jobId }).catch(() => setCancelling(false));
           }}
         >
-          <X size={14} /> {cancelling ? "Cancelando…" : "Cancelar"}
+          <X size={14} /> {cancelling ? t("task.cancelling") : t("task.cancel")}
         </button>
       </div>
       <div className="global-task-track"><i style={{ width: `${task.percent}%` }} /></div>
-      <span className="global-task-current" title={task.current || step}>{detail}</span>
+      <span className="global-task-current" title={task.current || step}>{summary || detail}</span>
     </div>
   );
 }
 
 function StatCard({ label, value, meta }: { label: string; value: string | number; meta: string }) {
   return <article className="stat-card"><span>{label}</span><strong>{value}</strong><small>{meta}</small></article>;
-}
-
-function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = Math.round(seconds % 60);
-  return rest > 0 ? `${minutes} min ${rest} s` : `${minutes} min`;
 }
 
 export default App;

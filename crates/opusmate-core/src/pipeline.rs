@@ -124,6 +124,10 @@ fn convert_one(
                 destination,
                 status: ConversionStatus::Skipped,
                 bitrate_kbps: None,
+                warnings: vec![
+                    crate::message::Message::new("warning.alreadyInLibrary")
+                        .es("Ya figura como convertida en la biblioteca."),
+                ],
                 warning_es: Some("Ya figura como convertida en la biblioteca.".to_owned()),
             }),
             error: None,

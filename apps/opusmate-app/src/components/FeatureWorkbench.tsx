@@ -2,9 +2,10 @@ import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Check, ChevronDown, FolderOpen, RotateCcw, WandSparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isMessage, useI18n, type I18nValue, type Message } from "../i18n";
 import type { AppSettings } from "./SettingsPanel";
 
-type SectionName = "Comparar" | "Biblioteca" | "Marcas de agua" | "Metadatos" | "Carátulas" | "Duplicados";
+type SectionName = "compare" | "library" | "watermarks" | "metadata" | "covers" | "duplicates";
 type OptionValue = string | boolean | number | string[];
 type Options = Record<string, OptionValue>;
 
@@ -12,16 +13,19 @@ interface ToolChange {
   id: string;
   path: string;
   field: string;
+  field_label: Message;
   before: string;
+  before_display?: Message;
   after: string;
-  detail: string;
+  after_display?: Message;
+  detail: Message;
   selected: boolean;
   target?: string;
 }
 
 interface ToolAnalysis {
   operation: string;
-  summary: string;
+  summary: Message;
   rows: ToolChange[];
   detail: Record<string, unknown> | null;
 }
@@ -34,7 +38,9 @@ interface AudioVisuals {
 }
 
 function isCancellation(error: unknown) {
-  return String(error).toLowerCase().includes("cancelada");
+  if (isMessage(error)) return error.key === "error.cancelled";
+  const text = String(error).toLowerCase();
+  return text.includes("cancelada") || text.includes("cancelled") || text.includes("canceled");
 }
 
 interface FeatureWorkbenchProps {
@@ -45,46 +51,46 @@ interface FeatureWorkbenchProps {
   onNotice: (kind: "success" | "error" | "info", text: string) => void;
 }
 
-const operations: Record<SectionName, { id: string; label: string }[]> = {
-  Comparar: [{ id: "compare", label: "Comparar original y conversión" }],
-  Biblioteca: [
-    { id: "corrupt", label: "Detectar archivos dañados" },
-    { id: "fake-lossless", label: "Detectar falsos lossless" },
-    { id: "playlist", label: "Crear lista M3U" },
-    { id: "organize", label: "Organizar por artista y álbum" },
-    { id: "cue", label: "Dividir álbum CUE a Opus" },
-    { id: "report", label: "Exportar informe" },
-    { id: "normalize-r128", label: "Normalizar Opus (R128)" },
+const operations: Record<SectionName, { id: string; labelKey: string }[]> = {
+  compare: [{ id: "compare", labelKey: "tools.compare" }],
+  library: [
+    { id: "corrupt", labelKey: "tools.corrupt" },
+    { id: "fake-lossless", labelKey: "tools.fakeLossless" },
+    { id: "playlist", labelKey: "tools.playlist" },
+    { id: "organize", labelKey: "tools.organize" },
+    { id: "cue", labelKey: "tools.cue" },
+    { id: "report", labelKey: "tools.report" },
+    { id: "normalize-r128", labelKey: "tools.r128" },
   ],
-  "Marcas de agua": [{ id: "watermarks", label: "Detectar marcas y promocionales" }],
-  Metadatos: [
-    { id: "metadata-normalize", label: "Normalizar texto" },
-    { id: "metadata-autofill", label: "Completar desde el nombre" },
-    { id: "metadata-incomplete", label: "Revisar campos incompletos" },
-    { id: "metadata-prune", label: "Limpiar campos no deseados" },
-    { id: "metadata-rename", label: "Renombrar según metadatos" },
-    { id: "metadata-edit", label: "Editar un campo" },
+  watermarks: [{ id: "watermarks", labelKey: "tools.watermarks" }],
+  metadata: [
+    { id: "metadata-normalize", labelKey: "tools.normalizeText" },
+    { id: "metadata-autofill", labelKey: "tools.autofill" },
+    { id: "metadata-incomplete", labelKey: "tools.incomplete" },
+    { id: "metadata-prune", labelKey: "tools.prune" },
+    { id: "metadata-rename", labelKey: "tools.rename" },
+    { id: "metadata-edit", labelKey: "tools.edit" },
   ],
-  Carátulas: [
-    { id: "covers-missing", label: "Buscar carátulas ausentes online" },
-    { id: "covers-remove", label: "Quitar carátulas" },
-    { id: "covers-extract", label: "Extraer imágenes" },
-    { id: "covers-fetch", label: "Buscar e insertar carátulas" },
-    { id: "covers-embed", label: "Insertar una imagen" },
-    { id: "covers-resize", label: "Redimensionar una imagen" },
+  covers: [
+    { id: "covers-missing", labelKey: "tools.coversMissing" },
+    { id: "covers-remove", labelKey: "tools.coversRemove" },
+    { id: "covers-extract", labelKey: "tools.coversExtract" },
+    { id: "covers-fetch", labelKey: "tools.coversFetch" },
+    { id: "covers-embed", labelKey: "tools.coversEmbed" },
+    { id: "covers-resize", labelKey: "tools.coversResize" },
   ],
-  Duplicados: [{ id: "duplicates", label: "Buscar duplicados" }],
+  duplicates: [{ id: "duplicates", labelKey: "tools.duplicates" }],
 };
 
 const fieldOptions = [
-  ["artist", "Artista"],
-  ["albumartist", "Artista del álbum"],
-  ["title", "Título"],
-  ["album", "Álbum"],
-  ["genre", "Género"],
-  ["year", "Año"],
-  ["track", "Pista"],
-  ["comment", "Comentario"],
+  ["artist", "field.artist"],
+  ["albumartist", "field.albumArtist"],
+  ["title", "field.title"],
+  ["album", "field.album"],
+  ["genre", "field.genre"],
+  ["year", "field.year"],
+  ["track", "field.track"],
+  ["comment", "field.comment"],
 ] as const;
 
 const defaultOptions: Options = {
@@ -107,6 +113,7 @@ const rowHeight = 62;
 const viewportHeight = 434;
 
 export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityChange, onNotice }: FeatureWorkbenchProps) {
+  const { t, translateMessage } = useI18n();
   const [operation, setOperation] = useState(operations[section][0].id);
   const [options, setOptions] = useState<Options>(defaultOptions);
   const [analysis, setAnalysis] = useState<ToolAnalysis | null>(null);
@@ -147,41 +154,41 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
 
   async function pickPath(key: string, extensions?: string[], directory = false) {
     if (!isTauri()) {
-      onNotice("info", "El selector de rutas está disponible en la aplicación de escritorio.");
+      onNotice("info", t("settings.desktopNotice"));
       return;
     }
     try {
       const selected = await open({
         multiple: false,
         directory,
-        filters: extensions?.length ? [{ name: "Archivos compatibles", extensions }] : undefined,
+        filters: extensions?.length ? [{ name: t("settings.compatibleFiles"), extensions }] : undefined,
       });
       if (typeof selected === "string") setOption(key, selected);
     } catch (error) {
-      onNotice("error", `No se pudo elegir la ruta: ${String(error)}`);
+      onNotice("error", t("notice.pickPathError", { detail: translateMessage(error) }));
     }
   }
 
   async function pickOutput(key: string, extension: string, label: string) {
     if (!isTauri()) {
-      onNotice("info", "El selector de salida está disponible en la aplicación de escritorio.");
+      onNotice("info", t("notice.desktopOutput"));
       return;
     }
     try {
       const selected = await save({ filters: [{ name: label, extensions: [extension] }] });
       if (selected) setOption(key, selected);
     } catch (error) {
-      onNotice("error", `No se pudo elegir la salida: ${String(error)}`);
+      onNotice("error", t("notice.pickOutputError", { detail: translateMessage(error) }));
     }
   }
 
   async function analyze() {
     if (!isTauri()) {
-      onNotice("info", "El análisis conectado al núcleo requiere OpusMate de escritorio.");
+      onNotice("info", t("notice.desktopAnalysis"));
       return;
     }
     if (paths.length === 0 && !["cue", "covers-resize"].includes(operation)) {
-      onNotice("error", "Añade archivos de audio en la selección compartida antes de analizar.");
+      onNotice("error", t("notice.sourceRequired"));
       return;
     }
     setBusy(true);
@@ -196,8 +203,8 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
       setAnalysis(result);
       setScrollTop(0);
     } catch (error) {
-      if (isCancellation(error)) onNotice("info", "Operación cancelada.");
-      else onNotice("error", `No se pudo analizar: ${String(error)}`);
+      if (isCancellation(error)) onNotice("info", t("notice.cancelled"));
+      else onNotice("error", t("notice.analyzeError", { detail: translateMessage(error) }));
     } finally {
       setBusy(false);
     }
@@ -207,10 +214,10 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
     if (!analysis || isReadOnly) return;
     const changes = analysis.rows.filter((row) => row.selected);
     if (changes.length === 0) {
-      onNotice("error", "Selecciona al menos un cambio para aplicar.");
+      onNotice("error", t("notice.changesRequired"));
       return;
     }
-    if (!window.confirm(`¿Aplicar ${changes.length.toLocaleString("es-ES")} cambio(s)? Se guardará una copia para deshacer cuando corresponda.`)) {
+    if (!window.confirm(t("workbench.confirmApply", { count: changes.length }, changes.length))) {
       return;
     }
     setBusy(true);
@@ -225,8 +232,8 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
       setUndoAvailable(true);
       onUndoAvailabilityChange?.(true);
     } catch (error) {
-      if (isCancellation(error)) onNotice("info", "Operación cancelada.");
-      else onNotice("error", `No se pudo aplicar: ${String(error)}`);
+      if (isCancellation(error)) onNotice("info", t("notice.cancelled"));
+      else onNotice("error", t("notice.applyError", { detail: translateMessage(error) }));
     } finally {
       setBusy(false);
     }
@@ -239,9 +246,9 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
       await invoke("undo_last_operation");
       setUndoAvailable(false);
       onUndoAvailabilityChange?.(false);
-      onNotice("success", "Se deshizo la última operación.");
+      onNotice("success", t("notice.undoDone"));
     } catch (error) {
-      onNotice("error", `No se pudo deshacer: ${String(error)}`);
+      onNotice("error", t("notice.undoError", { detail: translateMessage(error) }));
     } finally {
       setBusy(false);
     }
@@ -274,25 +281,26 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
   }
 
   const canApply = analysis && !isReadOnly && analysis.rows.some((row) => row.selected);
+  const operationLabel = operations[section].find((item) => item.id === operation)?.labelKey;
 
   return (
     <section className="workbench-card">
       <div className="workbench-heading">
         <div>
-          <div className="eyebrow">HERRAMIENTA DEL NÚCLEO</div>
-          <h2>{operations[section].find((item) => item.id === operation)?.label}</h2>
-          <p>Primero revisa una vista previa; no se modifica ningún archivo hasta que confirmes.</p>
+          <div className="eyebrow">{t("workbench.eyebrow")}</div>
+          <h2>{operationLabel ? t(operationLabel) : operation}</h2>
+          <p>{t("workbench.description")}</p>
         </div>
         {undoAvailable && (
           <button className="button-secondary" onClick={() => void undo()} disabled={busy}>
-            <RotateCcw size={15} /> Deshacer
+            <RotateCcw size={15} /> {t("workbench.undo")}
           </button>
         )}
       </div>
 
       <div className="workbench-controls">
         <label className="tool-select">
-          <span>Herramienta</span>
+          <span>{t("workbench.tool")}</span>
           <select
             value={operation}
             onChange={(event) => {
@@ -308,35 +316,38 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
               setUndoAvailable(false);
             }}
           >
-            {operations[section].map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            {operations[section].map((item) => <option key={item.id} value={item.id}>{t(item.labelKey)}</option>)}
           </select>
           <ChevronDown size={15} aria-hidden="true" />
         </label>
-        {renderOptions(operation, options, setOption, pickPath, pickOutput, paths)}
+        {renderOptions(operation, options, setOption, pickPath, pickOutput, paths, t)}
         <button className="button-primary" onClick={() => void analyze()} disabled={busy} aria-busy={busy}>
-          {busy ? <span className="button-spinner" aria-hidden="true" /> : <WandSparkles size={16} />} {busy ? "Analizando…" : "Analizar"}
+          {busy ? <span className="button-spinner" aria-hidden="true" /> : <WandSparkles size={16} />} {busy ? t("workbench.analyzing") : t("workbench.analyze")}
         </button>
       </div>
 
       {analysis ? (
         <div className="preview-card">
           <div className="preview-toolbar">
-            <div><strong>{analysis.summary}</strong><span>{analysis.rows.length.toLocaleString("es-ES")} elemento(s) en la vista previa</span></div>
+            <div>
+              <strong>{translateMessage(analysis.summary)}</strong>
+              <span>{t("workbench.previewCount", { count: analysis.rows.length }, analysis.rows.length)}</span>
+            </div>
             <div className="preview-actions">
               <button
                 className={`button-secondary ${showLocation ? "ab-active" : ""}`}
                 onClick={() => setShowLocation((current) => !current)}
-                title="Mostrar u ocultar la ruta completa de cada archivo"
+                title={t("workbench.locationTitle")}
               >
-                <FolderOpen size={14} /> Ubicación
+                <FolderOpen size={14} /> {t("workbench.location")}
               </button>
               <button className="button-secondary" onClick={() => selectAll(selectedCount !== analysis.rows.length)}>
-                <Check size={14} /> {selectedCount === analysis.rows.length ? "Quitar selección" : "Seleccionar todo"}
+                <Check size={14} /> {selectedCount === analysis.rows.length ? t("workbench.deselectAll") : t("workbench.selectAll")}
               </button>
               {canApply && (
                 <button className="button-primary" onClick={() => void applySelected()} disabled={busy} aria-busy={busy}>
                   {busy ? <span className="button-spinner" aria-hidden="true" /> : null}
-                  {busy ? "Aplicando…" : `Aplicar (${selectedCount.toLocaleString("es-ES")})`}
+                  {busy ? t("workbench.applying") : t("workbench.apply", { count: selectedCount }, selectedCount)}
                 </button>
               )}
             </div>
@@ -346,40 +357,70 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
             {analysis.rows.length > 0 ? (
               <table className="preview-table">
                 <thead><tr>
-                  <th>APLICAR</th><th>ARCHIVO</th><th>CAMPO</th><th>ANTES</th><th>DESPUÉS / DETALLE</th>
-                  {showLocation ? <th>UBICACIÓN</th> : null}
+                  <th>{t("workbench.column.apply")}</th>
+                  <th>{t("workbench.column.file")}</th>
+                  <th>{t("workbench.column.field")}</th>
+                  <th>{t("workbench.column.before")}</th>
+                  <th>{t("workbench.column.after")}</th>
+                  {showLocation ? <th>{t("workbench.column.location")}</th> : null}
                 </tr></thead>
                 <tbody>
                   {virtualRows.top > 0 && <tr aria-hidden="true"><td colSpan={showLocation ? 6 : 5} style={{ height: virtualRows.top, padding: 0 }} /></tr>}
-                  {virtualRows.rows.map((row) => (
-                    <tr key={row.id} className={row.selected ? "preview-row-selected" : ""}>
-                      <td><input type="checkbox" checked={row.selected} onChange={() => toggleRow(row.id)} aria-label={`Seleccionar ${baseName(row.path)}`} /></td>
-                      <td title={row.path}>
-                        <div className="preview-file">
-                          {section === "Carátulas" ? <CoverThumb path={row.path} /> : null}
-                          <span>{baseName(row.path)}</span>
-                        </div>
-                      </td>
-                      <td>{row.field || "—"}</td>
-                      <td title={row.before}>{isFilenameField(row.field) && row.before
-                        ? <DiffPart value={row.before} other={row.after} side="before" />
-                        : row.before || "—"}</td>
-                      <td title={row.after || row.detail}>{isFilenameField(row.field) && row.after
-                        ? <DiffPart value={row.after} other={row.before} side="after" />
-                        : row.after || (row.detail.startsWith("Se eliminará") ? "Se eliminará" : "—")}{row.detail ? <small>{row.detail}</small> : null}</td>
-                      {showLocation ? <td className="location-cell" title={row.path}>{parentDir(row.path) || "—"}</td> : null}
-                    </tr>
-                  ))}
+                  {virtualRows.rows.map((row) => {
+                    const beforeText = row.before_display ? translateMessage(row.before_display) : row.before;
+                    const afterText = row.after_display ? translateMessage(row.after_display) : row.after;
+                    const detailText = row.detail?.key ? translateMessage(row.detail) : "";
+                    const willBeRemoved = row.detail?.key === "value.willBeRemoved";
+                    return (
+                      <tr key={row.id} className={row.selected ? "preview-row-selected" : ""}>
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={row.selected}
+                            onChange={() => toggleRow(row.id)}
+                            aria-label={t("workbench.selectRow", { name: baseName(row.path) })}
+                          />
+                        </td>
+                        <td title={row.path}>
+                          <div className="preview-file">
+                            {section === "covers" ? <CoverThumb path={row.path} /> : null}
+                            <span>{baseName(row.path)}</span>
+                          </div>
+                        </td>
+                        <td>{translateMessage(row.field_label) || "—"}</td>
+                        <td title={row.before}>
+                          {isFilenameField(row.field) && row.before
+                            ? <DiffPart value={row.before} other={row.after} side="before" />
+                            : beforeText || "—"}
+                        </td>
+                        <td title={row.after || detailText}>
+                          {isFilenameField(row.field) && row.after
+                            ? <DiffPart value={row.after} other={row.before} side="after" />
+                            : afterText || (willBeRemoved ? t("value.willBeRemoved") : "—")}
+                          {detailText && !(willBeRemoved && !afterText) ? <small>{detailText}</small> : null}
+                        </td>
+                        {showLocation ? <td className="location-cell" title={row.path}>{parentDir(row.path) || "—"}</td> : null}
+                      </tr>
+                    );
+                  })}
                   {virtualRows.bottom > 0 && <tr aria-hidden="true"><td colSpan={showLocation ? 6 : 5} style={{ height: virtualRows.bottom, padding: 0 }} /></tr>}
                 </tbody>
               </table>
             ) : (
-              <div className="empty-state preview-empty"><Check size={23} /><strong>No se encontraron cambios</strong><span>Prueba otra herramienta o ajusta sus opciones.</span></div>
+              <div className="empty-state preview-empty">
+                <Check size={23} />
+                <strong>{t("workbench.emptyChanges")}</strong>
+                <span>{t("workbench.emptyChangesHint")}</span>
+              </div>
             )}
           </div>
         </div>
       ) : (
-        <div className="empty-state preview-empty"><WandSparkles size={23} /><strong>Vista previa segura</strong><span>Analiza la selección para ver qué cambiaría antes de aplicar.</span></div>
+        <div className="empty-state preview-empty">
+          <WandSparkles size={23} />
+          <strong>{t("workbench.emptyPreview")}</strong>
+          <span>{t("workbench.emptyPreviewHint")}</span>
+        </div>
       )}
     </section>
   );
@@ -392,73 +433,173 @@ function renderOptions(
   pickPath: (key: string, extensions?: string[], directory?: boolean) => Promise<void>,
   pickOutput: (key: string, extension: string, label: string) => Promise<void>,
   paths: string[],
+  t: I18nValue["t"],
 ) {
   switch (operation) {
     case "compare":
       return (
         <>
-          <PathSelect label="Original" value={String(options.original || paths[0] || "")} paths={paths} onChange={(value) => setOption("original", value)} />
-          <PathSelect label="Conversión" value={String(options.converted || paths[1] || "")} paths={paths} onChange={(value) => setOption("converted", value)} />
+          <PathSelect label={t("workbench.option.original")} value={String(options.original || paths[0] || "")} paths={paths} onChange={(value) => setOption("original", value)} />
+          <PathSelect label={t("workbench.option.conversion")} value={String(options.converted || paths[1] || "")} paths={paths} onChange={(value) => setOption("converted", value)} />
         </>
       );
     case "watermarks":
-      return <><CheckOption label="Incluir nombres de archivo" checked={Boolean(options.includeFilenames)} onChange={(value) => setOption("includeFilenames", value)} /><PathInput label="Reglas TOML" value={String(options.rules || "")} onChange={(value) => setOption("rules", value)} onPick={() => void pickPath("rules", ["toml"])} /></>;
+      return (
+        <>
+          <CheckOption label={t("workbench.option.includeFilenames")} checked={Boolean(options.includeFilenames)} onChange={(value) => setOption("includeFilenames", value)} />
+          <PathInput label={t("workbench.option.rules")} value={String(options.rules || "")} onChange={(value) => setOption("rules", value)} onPick={() => void pickPath("rules", ["toml"])} />
+        </>
+      );
     case "metadata-normalize":
-      return <><FieldChecks value={options.fields as string[]} setOption={setOption} /><PathInput label="Reglas TOML" value={String(options.rules || "")} onChange={(value) => setOption("rules", value)} onPick={() => void pickPath("rules", ["toml"])} /></>;
+      return (
+        <>
+          <FieldChecks value={options.fields as string[]} setOption={setOption} />
+          <PathInput label={t("workbench.option.rules")} value={String(options.rules || "")} onChange={(value) => setOption("rules", value)} onPick={() => void pickPath("rules", ["toml"])} />
+        </>
+      );
     case "metadata-autofill":
-      return <><TextInput label="Plantilla" value={String(options.template)} onChange={(value) => setOption("template", value)} /><CheckOption label="Sobrescribir valores existentes" checked={Boolean(options.overwrite)} onChange={(value) => setOption("overwrite", value)} /></>;
+      return (
+        <>
+          <TextInput label={t("workbench.option.template")} value={String(options.template)} onChange={(value) => setOption("template", value)} />
+          <CheckOption label={t("workbench.option.overwrite")} checked={Boolean(options.overwrite)} onChange={(value) => setOption("overwrite", value)} />
+        </>
+      );
     case "metadata-incomplete":
     case "metadata-prune":
       return <FieldChecks value={options.fields as string[]} setOption={setOption} />;
     case "metadata-rename":
-      return <TextInput label="Plantilla de nombre" value={String(options.template)} onChange={(value) => setOption("template", value)} />;
+      return <TextInput label={t("workbench.option.nameTemplate")} value={String(options.template)} onChange={(value) => setOption("template", value)} />;
     case "metadata-edit":
-      return <><select aria-label="Campo" value={String(options.field || "artist")} onChange={(event) => setOption("field", event.target.value)}>{fieldOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select><TextInput label="Nuevo valor" value={String(options.value || "")} onChange={(value) => setOption("value", value)} /></>;
+      return (
+        <>
+          <select aria-label={t("workbench.option.field")} value={String(options.field || "artist")} onChange={(event) => setOption("field", event.target.value)}>
+            {fieldOptions.map(([value, labelKey]) => <option key={value} value={value}>{t(labelKey)}</option>)}
+          </select>
+          <TextInput label={t("workbench.option.newValue")} value={String(options.value || "")} onChange={(value) => setOption("value", value)} />
+        </>
+      );
     case "duplicates":
       return (
         <>
-          <label className="option-field"><span>Comparar por</span><select value={String(options.mode)} onChange={(event) => setOption("mode", event.target.value)}><option value="hash">Contenido (hash)</option><option value="tags">Artista y título</option><option value="name">Nombre</option><option value="duration">Duración</option><option value="fingerprint">Huella acústica</option></select></label>
-          <PathInput label="Carpeta recuperable" value={String(options.destination)} onChange={(value) => setOption("destination", value)} onPick={() => void pickPath("destination", undefined, true)} />
+          <label className="option-field">
+            <span>{t("workbench.option.compareBy")}</span>
+            <select value={String(options.mode)} onChange={(event) => setOption("mode", event.target.value)}>
+              <option value="hash">{t("workbench.option.hash")}</option>
+              <option value="tags">{t("workbench.option.tags")}</option>
+              <option value="name">{t("workbench.option.name")}</option>
+              <option value="duration">{t("workbench.option.duration")}</option>
+              <option value="fingerprint">{t("workbench.option.fingerprint")}</option>
+            </select>
+          </label>
+          <PathInput label={t("workbench.option.recoverableFolder")} value={String(options.destination)} onChange={(value) => setOption("destination", value)} onPick={() => void pickPath("destination", undefined, true)} />
         </>
       );
     case "covers-missing":
     case "covers-fetch":
-      return <PathInput label="Caché de búsquedas" value={String(options.cacheDatabase || "")} onChange={(value) => setOption("cacheDatabase", value)} onPick={() => void pickPath("cacheDatabase", ["sqlite3", "db"])} />;
+      return <PathInput label={t("workbench.option.cache")} value={String(options.cacheDatabase || "")} onChange={(value) => setOption("cacheDatabase", value)} onPick={() => void pickPath("cacheDatabase", ["sqlite3", "db"])} />;
     case "covers-remove":
       return null;
     case "covers-extract":
-      return <PathInput label="Carpeta de imágenes" value={String(options.outputDirectory)} onChange={(value) => setOption("outputDirectory", value)} onPick={() => void pickPath("outputDirectory", undefined, true)} />;
+      return <PathInput label={t("workbench.option.imagesFolder")} value={String(options.outputDirectory)} onChange={(value) => setOption("outputDirectory", value)} onPick={() => void pickPath("outputDirectory", undefined, true)} />;
     case "covers-embed":
-      return <PathInput label="Imagen" value={String(options.image || "")} onChange={(value) => setOption("image", value)} onPick={() => void pickPath("image", ["jpg", "jpeg", "png", "webp"])} />;
+      return <PathInput label={t("workbench.option.image")} value={String(options.image || "")} onChange={(value) => setOption("image", value)} onPick={() => void pickPath("image", ["jpg", "jpeg", "png", "webp"])} />;
     case "covers-resize":
-      return <><PathInput label="Imagen" value={String(options.image || "")} onChange={(value) => setOption("image", value)} onPick={() => void pickPath("image", ["jpg", "jpeg", "png", "webp"])} /><TextInput label="Dimensión máxima" value={String(options.maxDimension)} onChange={(value) => setOption("maxDimension", Number(value))} /><PathInput label="Salida" value={String(options.output || "")} onChange={(value) => setOption("output", value)} onPick={() => void pickOutput("output", "jpg", "Imagen JPEG")} /></>;
+      return (
+        <>
+          <PathInput label={t("workbench.option.image")} value={String(options.image || "")} onChange={(value) => setOption("image", value)} onPick={() => void pickPath("image", ["jpg", "jpeg", "png", "webp"])} />
+          <TextInput label={t("workbench.option.maxDimension")} value={String(options.maxDimension)} onChange={(value) => setOption("maxDimension", Number(value))} />
+          <PathInput label={t("workbench.option.output")} value={String(options.output || "")} onChange={(value) => setOption("output", value)} onPick={() => void pickOutput("output", "jpg", t("workbench.option.jpeg"))} />
+        </>
+      );
     case "organize":
-      return <><PathInput label="Destino" value={String(options.destination)} onChange={(value) => setOption("destination", value)} onPick={() => void pickPath("destination", undefined, true)} /><TextInput label="Plantilla" value={String(options.template)} onChange={(value) => setOption("template", value)} /><CheckOption label="Mover en vez de copiar" checked={Boolean(options.moveFiles)} onChange={(value) => setOption("moveFiles", value)} /></>;
+      return (
+        <>
+          <PathInput label={t("workbench.option.destination")} value={String(options.destination)} onChange={(value) => setOption("destination", value)} onPick={() => void pickPath("destination", undefined, true)} />
+          <TextInput label={t("workbench.option.template")} value={String(options.template)} onChange={(value) => setOption("template", value)} />
+          <CheckOption label={t("workbench.option.move")} checked={Boolean(options.moveFiles)} onChange={(value) => setOption("moveFiles", value)} />
+        </>
+      );
     case "playlist":
-      return <><PathInput label="Base relativa" value={String(options.baseDirectory || "")} onChange={(value) => setOption("baseDirectory", value)} onPick={() => void pickPath("baseDirectory", undefined, true)} /><PathInput label="Guardar lista" value={String(options.output || "")} onChange={(value) => setOption("output", value)} onPick={() => void pickOutput("output", "m3u", "Lista M3U")} /></>;
+      return (
+        <>
+          <PathInput label={t("workbench.option.baseDirectory")} value={String(options.baseDirectory || "")} onChange={(value) => setOption("baseDirectory", value)} onPick={() => void pickPath("baseDirectory", undefined, true)} />
+          <PathInput label={t("workbench.option.saveList")} value={String(options.output || "")} onChange={(value) => setOption("output", value)} onPick={() => void pickOutput("output", "m3u", t("workbench.option.m3u"))} />
+        </>
+      );
     case "cue":
-      return <><PathInput label="Archivo CUE" value={String(options.cuePath || "")} onChange={(value) => setOption("cuePath", value)} onPick={() => void pickPath("cuePath", ["cue"])} /><PathInput label="Imagen del álbum (opcional)" value={String(options.image || "")} onChange={(value) => setOption("image", value)} onPick={() => void pickPath("image", ["jpg", "jpeg", "png", "webp"])} /><PathInput label="Carpeta de salida (opcional)" value={String(options.outputDirectory || "")} onChange={(value) => setOption("outputDirectory", value)} onPick={() => void pickPath("outputDirectory", undefined, true)} /></>;
+      return (
+        <>
+          <PathInput label={t("workbench.option.cueFile")} value={String(options.cuePath || "")} onChange={(value) => setOption("cuePath", value)} onPick={() => void pickPath("cuePath", ["cue"])} />
+          <PathInput label={t("workbench.option.albumImage")} value={String(options.image || "")} onChange={(value) => setOption("image", value)} onPick={() => void pickPath("image", ["jpg", "jpeg", "png", "webp"])} />
+          <PathInput label={t("workbench.option.outputFolderOptional")} value={String(options.outputDirectory || "")} onChange={(value) => setOption("outputDirectory", value)} onPick={() => void pickPath("outputDirectory", undefined, true)} />
+        </>
+      );
     case "normalize-r128":
-      return <TextInput label="Objetivo LUFS" value={String(options.targetLufs)} onChange={(value) => setOption("targetLufs", Number(value))} />;
+      return <TextInput label={t("workbench.option.targetLufs")} value={String(options.targetLufs)} onChange={(value) => setOption("targetLufs", Number(value))} />;
     case "convert":
-      return <><select aria-label="Formato" value={String(options.format)} onChange={(event) => setOption("format", event.target.value)}><option value="opus">Opus</option><option value="mp3">MP3</option><option value="aac">AAC</option><option value="flac">FLAC</option></select><select aria-label="Calidad" value={String(options.quality)} onChange={(event) => setOption("quality", event.target.value)}><option value="auto">Auto</option>{[64, 96, 128, 160, 192, 256].map((value) => <option key={value} value={value}>{value} kbps</option>)}</select><PathInput label="Salida" value={String(options.outputDirectory)} onChange={(value) => setOption("outputDirectory", value)} onPick={() => void pickPath("outputDirectory", undefined, true)} /></>;
+      return (
+        <>
+          <select aria-label={t("workbench.option.format")} value={String(options.format)} onChange={(event) => setOption("format", event.target.value)}>
+            <option value="opus">Opus</option>
+            <option value="mp3">MP3</option>
+            <option value="aac">AAC</option>
+            <option value="flac">FLAC</option>
+          </select>
+          <select aria-label={t("workbench.option.quality")} value={String(options.quality)} onChange={(event) => setOption("quality", event.target.value)}>
+            <option value="auto">{t("workbench.option.auto")}</option>
+            {[64, 96, 128, 160, 192, 256].map((value) => <option key={value} value={value}>{value} kbps</option>)}
+          </select>
+          <PathInput label={t("workbench.option.output")} value={String(options.outputDirectory)} onChange={(value) => setOption("outputDirectory", value)} onPick={() => void pickPath("outputDirectory", undefined, true)} />
+        </>
+      );
     case "corrupt":
-      return <PathInput label="FFmpeg (opcional)" value={String(options.ffmpeg || "")} onChange={(value) => setOption("ffmpeg", value)} onPick={() => void pickPath("ffmpeg", ["exe"])} />;
+      return <PathInput label={t("workbench.option.ffmpeg")} value={String(options.ffmpeg || "")} onChange={(value) => setOption("ffmpeg", value)} onPick={() => void pickPath("ffmpeg", ["exe"])} />;
     case "fake-lossless":
-      return <><TextInput label="Umbral espectral (Hz)" value={String(options.thresholdHz || 16000)} onChange={(value) => setOption("thresholdHz", Number(value))} /><PathInput label="FFmpeg (opcional)" value={String(options.ffmpeg || "")} onChange={(value) => setOption("ffmpeg", value)} onPick={() => void pickPath("ffmpeg", ["exe"])} /></>;
+      return (
+        <>
+          <TextInput label={t("workbench.option.threshold")} value={String(options.thresholdHz || 16000)} onChange={(value) => setOption("thresholdHz", Number(value))} />
+          <PathInput label={t("workbench.option.ffmpeg")} value={String(options.ffmpeg || "")} onChange={(value) => setOption("ffmpeg", value)} onPick={() => void pickPath("ffmpeg", ["exe"])} />
+        </>
+      );
     case "report":
-      return <><select aria-label="Formato" value={String(options.format)} onChange={(event) => setOption("format", event.target.value)}><option value="json">JSON</option><option value="csv">CSV</option></select><PathInput label="Guardar informe" value={String(options.output || "")} onChange={(value) => setOption("output", value)} onPick={() => void pickOutput("output", String(options.format) === "csv" ? "csv" : "json", "Informe")} /></>;
+      return (
+        <>
+          <select aria-label={t("workbench.option.format")} value={String(options.format)} onChange={(event) => setOption("format", event.target.value)}>
+            <option value="json">JSON</option>
+            <option value="csv">CSV</option>
+          </select>
+          <PathInput label={t("workbench.option.saveReport")} value={String(options.output || "")} onChange={(value) => setOption("output", value)} onPick={() => void pickOutput("output", String(options.format) === "csv" ? "csv" : "json", t("workbench.option.report"))} />
+        </>
+      );
     default:
       return null;
   }
 }
 
 function PathSelect({ label, value, paths, onChange }: { label: string; value: string; paths: string[]; onChange: (value: string) => void }) {
-  return <label className="option-field"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}>{paths.map((path) => <option key={path} value={path}>{path.split(/[\\/]/).pop()}</option>)}</select></label>;
+  return (
+    <label className="option-field">
+      <span>{label}</span>
+      <select value={value} onChange={(event) => onChange(event.target.value)}>
+        {paths.map((path) => <option key={path} value={path}>{path.split(/[\\/]/).pop()}</option>)}
+      </select>
+    </label>
+  );
 }
 
 function PathInput({ label, value, onChange, onPick }: { label: string; value: string; onChange: (value: string) => void; onPick: () => void }) {
-  return <label className="option-field"><span>{label}</span><div className="option-path"><input value={value} onChange={(event) => onChange(event.target.value)} /><button type="button" className="icon-button" onClick={onPick} aria-label={`Elegir ${label}`}><FolderOpen size={15} /></button></div></label>;
+  const { t } = useI18n();
+  return (
+    <label className="option-field">
+      <span>{label}</span>
+      <div className="option-path">
+        <input value={value} onChange={(event) => onChange(event.target.value)} />
+        <button type="button" className="icon-button" onClick={onPick} aria-label={t("workbench.choosePath", { label })}>
+          <FolderOpen size={15} />
+        </button>
+      </div>
+    </label>
+  );
 }
 
 function TextInput({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
@@ -470,14 +611,25 @@ function CheckOption({ label, checked, onChange }: { label: string; checked: boo
 }
 
 function FieldChecks({ value, setOption }: { value: string[]; setOption: (key: string, value: OptionValue) => void }) {
-  return <div className="field-check-list" aria-label="Campos de metadatos">
-    {fieldOptions.map(([field, label]) => (
-      <label key={field}><input type="checkbox" checked={value.includes(field)} onChange={(event) => setOption("fields", event.target.checked ? [...value, field] : value.filter((item) => item !== field))} />{label}</label>
-    ))}
-  </div>;
+  const { t } = useI18n();
+  return (
+    <div className="field-check-list" aria-label={t("workbench.fields")}>
+      {fieldOptions.map(([field, labelKey]) => (
+        <label key={field}>
+          <input
+            type="checkbox"
+            checked={value.includes(field)}
+            onChange={(event) => setOption("fields", event.target.checked ? [...value, field] : value.filter((item) => item !== field))}
+          />
+          {t(labelKey)}
+        </label>
+      ))}
+    </div>
+  );
 }
 
 function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
+  const { t, translateMessage, formatNumber, formatBytes } = useI18n();
   const originalRef = useRef<HTMLAudioElement>(null);
   const convertedRef = useRef<HTMLAudioElement>(null);
   const timeRef = useRef(0);
@@ -509,8 +661,8 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
 
   const maxBytes = Math.max(Number(detail.original_bytes) || 0, Number(detail.converted_bytes) || 0, 1);
   const sizeBars = [
-    { label: "Original", bytes: Number(detail.original_bytes) || 0 },
-    { label: "Opus", bytes: Number(detail.converted_bytes) || 0 },
+    { label: t("compare.original"), bytes: Number(detail.original_bytes) || 0 },
+    { label: t("compare.opus"), bytes: Number(detail.converted_bytes) || 0 },
   ];
 
   async function play(source: "original" | "converted") {
@@ -524,7 +676,7 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
       await active.play();
       setPlaying(source);
     } catch (error) {
-      setPlayError(`No se pudo reproducir el archivo: ${String(error)}`);
+      setPlayError(t("compare.playError", { detail: translateMessage(error) }));
     }
   }
 
@@ -534,37 +686,50 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
     setPlaying(null);
   }
 
-  const metrics = [
-    ["Tamaño original", formatSize(Number(detail.original_bytes))],
-    ["Tamaño Opus", formatSize(Number(detail.converted_bytes))],
-    ["Ahorro", detail.reduction_percent == null ? "—" : `${Number(detail.reduction_percent).toFixed(1)} %`],
-    ["Bitrate", `${detail.original_bitrate_kbps ?? "—"} → ${detail.converted_bitrate_kbps ?? "—"} kbps`],
-    ["Diferencia espectral", detail.spectral_difference == null ? "—" : Number(detail.spectral_difference).toFixed(4)],
-    ["Cambio de loudness", detail.loudness_delta_lufs == null ? "—" : `${Number(detail.loudness_delta_lufs).toFixed(2)} LUFS`],
+  const originalBitrate = detail.original_bitrate_kbps == null
+    ? "—"
+    : formatNumber(Number(detail.original_bitrate_kbps));
+  const convertedBitrate = detail.converted_bitrate_kbps == null
+    ? "—"
+    : formatNumber(Number(detail.converted_bitrate_kbps));
+  const metrics: [string, string][] = [
+    [t("compare.sizeOriginal"), formatBytes(Number(detail.original_bytes))],
+    [t("compare.sizeOpus"), formatBytes(Number(detail.converted_bytes))],
+    [t("compare.saving"), detail.reduction_percent == null ? "—" : `${formatNumber(Number(detail.reduction_percent), { maximumFractionDigits: 1, minimumFractionDigits: 1 })} %`],
+    [t("compare.bitrate"), `${originalBitrate} → ${convertedBitrate} kbps`],
+    [t("compare.spectralDifference"), detail.spectral_difference == null ? "—" : formatNumber(Number(detail.spectral_difference), { maximumFractionDigits: 4 })],
+    [t("compare.loudnessChange"), detail.loudness_delta_lufs == null ? "—" : `${formatNumber(Number(detail.loudness_delta_lufs), { maximumFractionDigits: 2 })} LUFS`],
   ];
   return (
     <>
-      <div className="comparison-metrics">{metrics.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
+      <div className="comparison-metrics">
+        {metrics.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
+      </div>
       {(visuals.original || visuals.converted) && (
-        <div className="visual-compare" aria-label="Forma de onda y espectro medio">
-          <AudioGraph label="A · Original" data={visuals.original} tone="original" />
-          <AudioGraph label="B · Opus" data={visuals.converted} tone="converted" />
+        <div className="visual-compare" aria-label={t("compare.waveform")}>
+          <AudioGraph label={t("compare.graphOriginal")} data={visuals.original} tone="original" />
+          <AudioGraph label={t("compare.graphOpus")} data={visuals.converted} tone="converted" />
         </div>
       )}
       <div className="comparison-player">
-        <div className="size-bars" aria-label="Comparación visual de tamaños">
-          {sizeBars.map(({ label, bytes }) => <div key={label}><span>{label}</span><i><b style={{ width: `${(bytes / maxBytes) * 100}%` }} /></i></div>)}
+        <div className="size-bars" aria-label={t("compare.sizeBars")}>
+          {sizeBars.map(({ label, bytes }) => (
+            <div key={label}>
+              <span>{label}</span>
+              <i><b style={{ width: `${(bytes / maxBytes) * 100}%` }} /></i>
+            </div>
+          ))}
         </div>
         <div className="ab-controls">
-          <span>Escucha A/B sincronizada</span>
-          <button className={`button-secondary ${playing === "original" ? "ab-active" : ""}`} onClick={() => void play("original")} disabled={!isTauri()}>A · Original</button>
-          <button className={`button-secondary ${playing === "converted" ? "ab-active" : ""}`} onClick={() => void play("converted")} disabled={!isTauri()}>B · Opus</button>
-          <button className="icon-button" onClick={pause} disabled={!playing}>Pausar</button>
+          <span>{t("compare.listen")}</span>
+          <button className={`button-secondary ${playing === "original" ? "ab-active" : ""}`} onClick={() => void play("original")} disabled={!isTauri()}>{t("compare.graphOriginal")}</button>
+          <button className={`button-secondary ${playing === "converted" ? "ab-active" : ""}`} onClick={() => void play("converted")} disabled={!isTauri()}>{t("compare.graphOpus")}</button>
+          <button className="icon-button" onClick={pause} disabled={!playing}>{t("compare.pause")}</button>
         </div>
         <audio ref={originalRef} src={originalUrl} preload="metadata" onTimeUpdate={(event) => { timeRef.current = event.currentTarget.currentTime; }} onEnded={() => setPlaying(null)} />
         <audio ref={convertedRef} src={convertedUrl} preload="metadata" onTimeUpdate={(event) => { timeRef.current = event.currentTarget.currentTime; }} onEnded={() => setPlaying(null)} />
         {playError ? <small className="comparison-play-error">{playError}</small> : null}
-        {!isTauri() ? <small className="comparison-play-error">La reproducción sincronizada está disponible en la aplicación de escritorio.</small> : null}
+        {!isTauri() ? <small className="comparison-play-error">{t("compare.desktopOnly")}</small> : null}
       </div>
     </>
   );
@@ -573,6 +738,7 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
 const coverThumbCache = new Map<string, string>();
 
 function CoverThumb({ path }: { path: string }) {
+  const { t } = useI18n();
   const [url, setUrl] = useState(() => coverThumbCache.get(path) ?? "");
   useEffect(() => {
     if (url || !isTauri()) return;
@@ -591,11 +757,13 @@ function CoverThumb({ path }: { path: string }) {
     };
   }, [path, url]);
   return url
-    ? <img className="cover-thumb" src={url} alt="Carátula embebida" loading="lazy" />
+    ? <img className="cover-thumb" src={url} alt={t("workbench.coverAlt")} loading="lazy" />
     : <span className="cover-thumb cover-thumb-empty" aria-hidden="true" />;
 }
 
-function AudioGraph({ label, data, tone }: { label: string; data?: AudioVisuals; tone: "original" | "converted" }) {  const canvasRef = useRef<HTMLCanvasElement>(null);
+function AudioGraph({ label, data, tone }: { label: string; data?: AudioVisuals; tone: "original" | "converted" }) {
+  const { t, formatNumber } = useI18n();
+  const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -647,9 +815,13 @@ function AudioGraph({ label, data, tone }: { label: string; data?: AudioVisuals;
     <figure className="audio-graph">
       <figcaption>
         <span>{label}</span>
-        {data ? <small>{data.duration_seconds > 0 ? `${formatClock(data.duration_seconds)} · ${(data.sample_rate / 1000).toFixed(1)} kHz` : "Sin datos"}</small> : <small>Analizando…</small>}
+        {data
+          ? <small>{data.duration_seconds > 0
+            ? `${formatClock(data.duration_seconds)} · ${formatNumber(data.sample_rate / 1000, { maximumFractionDigits: 1, minimumFractionDigits: 1 })} kHz`
+            : t("compare.noData")}</small>
+          : <small>{t("compare.analyzing")}</small>}
       </figcaption>
-      <canvas ref={canvasRef} height={118} aria-label={`${label}: forma de onda y espectro medio`} />
+      <canvas ref={canvasRef} height={118} aria-label={t("compare.graphLabel", { label })} />
     </figure>
   );
 }
@@ -662,7 +834,7 @@ function formatClock(seconds: number): string {
 }
 
 function isFilenameField(field: string): boolean {
-  return field === "nombre" || field === "nombre de archivo";
+  return field === "filename";
 }
 
 function baseName(path: string): string {
@@ -692,16 +864,4 @@ function DiffPart({ value, other, side }: { value: string; other: string; side: 
       {value.slice(value.length - suffix)}
     </span>
   );
-}
-
-function formatSize(bytes: number) {
-  if (!Number.isFinite(bytes)) return "—";
-  const units = ["B", "kB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit += 1;
-  }
-  return `${value.toFixed(unit ? 1 : 0)} ${units[unit]}`;
 }

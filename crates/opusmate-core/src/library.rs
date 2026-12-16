@@ -66,7 +66,7 @@ pub fn scan_library_with_progress(
         )));
     }
 
-    progress.stage("Abriendo base de datos…");
+    progress.stage("progress.openingDatabase");
     if let Some(parent) = database
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -75,7 +75,7 @@ pub fn scan_library_with_progress(
     }
     let mut connection = open_library(database)?;
 
-    progress.stage("Buscando archivos de audio…");
+    progress.stage("progress.findingAudio");
     let mut files = Vec::new();
     for entry in WalkDir::new(root).follow_links(false) {
         if progress.is_cancelled() {
@@ -93,7 +93,7 @@ pub fn scan_library_with_progress(
     let total = files.len();
     progress.update(0, total, root);
 
-    progress.stage("Comprobando cambios…");
+    progress.stage("progress.checkingChanges");
     let mut summary = LibraryScanSummary {
         root: root.to_path_buf(),
         total,
@@ -145,7 +145,7 @@ pub fn scan_library_with_progress(
 
     // La lectura de etiquetas/hashes se paraleliza y no toca SQLite. Así no se
     // mantiene ningún bloqueo de escritura mientras se procesan los archivos.
-    progress.stage("Leyendo etiquetas…");
+    progress.stage("progress.readingTags");
     let processed = AtomicUsize::new(0);
     let prepared = items
         .into_par_iter()
@@ -164,7 +164,7 @@ pub fn scan_library_with_progress(
         })
         .collect::<Result<Vec<_>>>()?;
 
-    progress.stage("Guardando índice…");
+    progress.stage("progress.savingIndex");
     for chunk in prepared.chunks(256) {
         if progress.is_cancelled() {
             return Err(CoreError::Cancelled);

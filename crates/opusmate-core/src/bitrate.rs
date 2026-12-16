@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::message::Message;
 use crate::{CoreError, Result};
 
 pub const DEFAULT_BITRATE_KBPS: u16 = 128;
@@ -19,19 +20,30 @@ pub struct BitratePlan {
     pub source_kbps: Option<u16>,
     pub automatic: bool,
     pub warning_es: Option<String>,
+    /// El mismo aviso como clave traducible para la app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<Message>,
 }
 
 pub fn resolve_bitrate(choice: BitrateChoice) -> Result<u16> {
     match choice {
         BitrateChoice::Preset(kbps) if QUALITY_PRESETS_KBPS.contains(&kbps) => Ok(kbps),
-        BitrateChoice::Preset(kbps) => Err(CoreError::InvalidInput(format!(
-            "Preset de bitrate no válido: {kbps}. Usa 64, 96, 128, 160, 192 o 256 kbps."
-        ))),
+        BitrateChoice::Preset(kbps) => Err(CoreError::Ui(
+            Message::new("error.invalidPreset")
+                .with("value", kbps)
+                .es(format!(
+                    "Preset de bitrate no válido: {kbps}. Usa 64, 96, 128, 160, 192 o 256 kbps."
+                )),
+        )),
         BitrateChoice::Auto => Ok(DEFAULT_BITRATE_KBPS),
         BitrateChoice::Custom(kbps) if (64..=256).contains(&kbps) => Ok(kbps),
-        BitrateChoice::Custom(kbps) => Err(CoreError::InvalidInput(format!(
-            "El bitrate personalizado debe estar entre 64 y 256 kbps; se recibió {kbps}."
-        ))),
+        BitrateChoice::Custom(kbps) => Err(CoreError::Ui(
+            Message::new("error.customBitrate")
+                .with("value", kbps)
+                .es(format!(
+                    "El bitrate personalizado debe estar entre 64 y 256 kbps; se recibió {kbps}."
+                )),
+        )),
     }
 }
 
@@ -57,14 +69,21 @@ pub fn plan_bitrate(
     };
 
     let mut warning_es = None;
+    let mut warning = None;
     if !output_is_lossless
         && !source_is_lossless
         && let Some(source) = source_kbps
         && bitrate_kbps > source
     {
-        warning_es = Some(format!(
+        let text = format!(
             "El original es de {source} kbps; se limita la salida para no superar su bitrate."
-        ));
+        );
+        warning = Some(
+            Message::new("warning.bitrateLimited")
+                .with("sourceKbps", source)
+                .es(&text),
+        );
+        warning_es = Some(text);
         bitrate_kbps = source;
     }
 
@@ -73,6 +92,7 @@ pub fn plan_bitrate(
         source_kbps,
         automatic,
         warning_es,
+        warning,
     })
 }
 

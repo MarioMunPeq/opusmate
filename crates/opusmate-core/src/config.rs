@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bitrate::{DEFAULT_BITRATE_KBPS, QUALITY_PRESETS_KBPS};
 use crate::error::io_error;
+use crate::message::Message;
 use crate::{CoreError, Result};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -40,7 +41,7 @@ impl Default for Config {
             theme: "dark".to_owned(),
             ffmpeg_path: None,
             rules_path: None,
-            language: "es".to_owned(),
+            language: "auto".to_owned(),
             check_updates: true,
         }
     }
@@ -49,35 +50,39 @@ impl Default for Config {
 impl Config {
     pub fn validate(&self) -> Result<()> {
         if !(64..=256).contains(&self.bitrate_kbps) {
-            return Err(CoreError::InvalidInput(
-                "La calidad debe estar entre 64 y 256 kbps.".to_owned(),
+            return Err(CoreError::Ui(
+                Message::new("error.qualityRange").es("La calidad debe estar entre 64 y 256 kbps."),
             ));
         }
         if !QUALITY_PRESETS_KBPS.contains(&self.bitrate_kbps) {
-            return Err(CoreError::InvalidInput(
-                "La calidad predeterminada debe ser 64, 96, 128, 160, 192 o 256 kbps.".to_owned(),
-            ));
+            return Err(CoreError::Ui(Message::new("error.qualityPreset").es(
+                "La calidad predeterminada debe ser 64, 96, 128, 160, 192 o 256 kbps.",
+            )));
         }
         if !(-30.0..=-5.0).contains(&self.target_lufs) {
-            return Err(CoreError::InvalidInput(
-                "El objetivo LUFS debe estar entre -30 y -5.".to_owned(),
+            return Err(CoreError::Ui(
+                Message::new("error.lufsRange").es("El objetivo LUFS debe estar entre -30 y -5."),
             ));
         }
         if !matches!(self.format.as_str(), "opus" | "mp3" | "aac" | "flac") {
-            return Err(CoreError::InvalidInput(format!(
-                "Formato de salida no válido: {}.",
-                self.format
-            )));
+            return Err(CoreError::Ui(
+                Message::new("error.invalidFormat")
+                    .with("format", &self.format)
+                    .es(format!("Formato de salida no válido: {}.", self.format)),
+            ));
         }
         if !matches!(self.theme.as_str(), "dark" | "light" | "system") {
-            return Err(CoreError::InvalidInput(format!(
-                "Tema no válido: {}.",
-                self.theme
-            )));
+            return Err(CoreError::Ui(
+                Message::new("error.invalidTheme")
+                    .with("theme", &self.theme)
+                    .es(format!("Tema no válido: {}.", self.theme)),
+            ));
         }
-        if self.language != "es" {
-            return Err(CoreError::InvalidInput(
-                "El idioma disponible actualmente es español.".to_owned(),
+        if !matches!(self.language.as_str(), "auto" | "es" | "en") {
+            return Err(CoreError::Ui(
+                Message::new("error.invalidLanguage")
+                    .with("language", &self.language)
+                    .es(format!("Idioma no válido: {}.", self.language)),
             ));
         }
         Ok(())
@@ -90,7 +95,11 @@ pub fn load_config(path: &Path) -> Result<Config> {
     }
     let contents = std::fs::read_to_string(path).map_err(|error| io_error(path, error))?;
     let config: Config = toml::from_str(&contents).map_err(|error| {
-        CoreError::InvalidInput(format!("No se pudo leer la configuración TOML: {error}"))
+        CoreError::Ui(
+            Message::new("error.configRead")
+                .with("detail", &error)
+                .es(format!("No se pudo leer la configuración TOML: {error}")),
+        )
     })?;
     config.validate()?;
     Ok(config)
@@ -102,7 +111,11 @@ pub fn save_config(config: &Config, path: &Path) -> Result<PathBuf> {
         std::fs::create_dir_all(parent).map_err(|error| io_error(parent, error))?;
     }
     let contents = toml::to_string_pretty(config).map_err(|error| {
-        CoreError::InvalidInput(format!("No se pudo serializar la configuración: {error}"))
+        CoreError::Ui(
+            Message::new("error.configWrite")
+                .with("detail", &error)
+                .es(format!("No se pudo serializar la configuración: {error}")),
+        )
     })?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let temporary =
@@ -141,7 +154,9 @@ mod tests {
             "bitrate_kbps = 128\nformat = \"opus\"\ntarget_lufs = -18.0\n",
         )
         .unwrap();
-        assert!(load_config(&path).unwrap().check_updates);
+        let config = load_config(&path).unwrap();
+        assert!(config.check_updates);
+        assert_eq!(config.language, "auto");
     }
 
     #[test]

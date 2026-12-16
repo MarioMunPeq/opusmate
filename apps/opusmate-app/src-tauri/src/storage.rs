@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
+use opusmate_core::message::Message;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppPaths {
@@ -32,7 +34,7 @@ pub fn is_portable(directory: &Path) -> bool {
     directory.join("portable.flag").is_file() || directory.join("data").is_dir()
 }
 
-pub fn resolve(app: &tauri::AppHandle) -> Result<AppPaths, String> {
+pub fn resolve(app: &tauri::AppHandle) -> Result<AppPaths, Message> {
     let exe_dir = executable_directory();
     let portable = exe_dir.as_deref().map(is_portable).unwrap_or(false);
 
@@ -40,21 +42,29 @@ pub fn resolve(app: &tauri::AppHandle) -> Result<AppPaths, String> {
         exe_dir
             .as_ref()
             .map(|directory| directory.join("data"))
-            .ok_or_else(|| "No se pudo localizar la carpeta del ejecutable.".to_owned())?
+            .ok_or_else(|| {
+                Message::new("error.executableFolder")
+                    .es("No se pudo localizar la carpeta del ejecutable.")
+            })?
     } else {
-        app.path()
-            .app_data_dir()
-            .map_err(|error| format!("No se pudo ubicar la carpeta de datos: {error}"))?
+        app.path().app_data_dir().map_err(|error| {
+            Message::new("error.appDataFolder")
+                .with("detail", &error)
+                .es(format!("No se pudo ubicar la carpeta de datos: {error}"))
+        })?
     };
 
     let cache_dir = data_dir.join("cache");
     let backups_dir = data_dir.join("backups");
     for directory in [&data_dir, &cache_dir, &backups_dir] {
         std::fs::create_dir_all(directory).map_err(|error| {
-            format!(
-                "No se pudo crear la carpeta de datos {}: {error}",
-                directory.display()
-            )
+            Message::new("error.createDataFolder")
+                .with("path", directory.display())
+                .with("detail", &error)
+                .es(format!(
+                    "No se pudo crear la carpeta de datos {}: {error}",
+                    directory.display()
+                ))
         })?;
     }
 
