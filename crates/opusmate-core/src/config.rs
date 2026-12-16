@@ -25,6 +25,8 @@ pub struct Config {
     /// Comprueba si hay versiones nuevas al arrancar. La app instalada puede
     /// descargarlas; el modo portátil solo muestra el aviso.
     pub check_updates: bool,
+    /// Apaga el equipo cuando termina una cola de conversión completa.
+    pub shutdown_on_finish: bool,
 }
 
 impl Default for Config {
@@ -43,6 +45,7 @@ impl Default for Config {
             rules_path: None,
             language: "auto".to_owned(),
             check_updates: true,
+            shutdown_on_finish: false,
         }
     }
 }
@@ -139,6 +142,7 @@ mod tests {
         let config = Config {
             bitrate_kbps: 192,
             theme: "light".to_owned(),
+            shutdown_on_finish: true,
             ..Config::default()
         };
         save_config(&config, &path).unwrap();
@@ -156,6 +160,7 @@ mod tests {
         .unwrap();
         let config = load_config(&path).unwrap();
         assert!(config.check_updates);
+        assert!(!config.shutdown_on_finish);
         assert_eq!(config.language, "auto");
     }
 

@@ -1,8 +1,9 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { RefreshCw, RotateCcw, Save, Settings2 } from "lucide-react";
+import { Check, RefreshCw, RotateCcw, Save, Settings2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
+import { applyTheme } from "../theme";
 
 export interface AppSettings {
   bitrate_kbps: number;
@@ -18,6 +19,7 @@ export interface AppSettings {
   rules_path: string | null;
   language: string;
   check_updates: boolean;
+  shutdown_on_finish: boolean;
 }
 
 interface SettingsPanelProps {
@@ -40,6 +42,7 @@ const defaults: AppSettings = {
   rules_path: null,
   language: "auto",
   check_updates: true,
+  shutdown_on_finish: false,
 };
 
 export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: SettingsPanelProps) {
@@ -47,6 +50,8 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
   const [settings, setSettings] = useState(defaults);
   const [busy, setBusy] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [contextMenuEnabled, setContextMenuEnabled] = useState(false);
+  const [contextMenuBusy, setContextMenuBusy] = useState(false);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -59,6 +64,36 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
     // Solo al montar: recargar al cambiar de idioma devolvería el idioma guardado.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    void invoke<boolean>("context_menu_status")
+      .then((enabled) => {
+        if (active) setContextMenuEnabled(enabled);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function toggleContextMenu() {
+    if (!isTauri()) {
+      onNotice("info", t("settings.desktopNotice"));
+      return;
+    }
+    setContextMenuBusy(true);
+    try {
+      const enabled = await invoke<boolean>("set_context_menu", { enabled: !contextMenuEnabled });
+      setContextMenuEnabled(enabled);
+      onNotice("success", enabled ? t("notice.contextMenuAdded") : t("notice.contextMenuRemoved"));
+    } catch (error) {
+      onNotice("error", t("notice.contextMenuError", { detail: translateMessage(error) }));
+    } finally {
+      setContextMenuBusy(false);
+    }
+  }
 
   function update<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
     setSettings((current) => ({ ...current, [key]: value }));
@@ -103,7 +138,7 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
     setBusy(true);
     try {
       await invoke("save_app_settings", { config: settings });
-      document.documentElement.dataset.theme = settings.theme;
+      applyTheme(settings.theme);
       setPreference(settings.language);
       onSettingsSaved(settings);
       onNotice("success", t("notice.settingsSaved"));
@@ -133,7 +168,7 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
     setBusy(true);
     try {
       await invoke("save_app_settings", { config: defaults });
-      document.documentElement.dataset.theme = defaults.theme;
+      applyTheme(defaults.theme);
       onSettingsSaved(defaults);
       onNotice("success", t("notice.settingsReset"));
     } catch (error) {
@@ -207,13 +242,34 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
         <CheckSetting label={t("settings.cleanTags")} checked={settings.clean_tags} onChange={(value) => update("clean_tags", value)} />
         <CheckSetting label={t("settings.copyCovers")} checked={settings.copy_covers} onChange={(value) => update("copy_covers", value)} />
         <CheckSetting label={t("settings.checkUpdates")} checked={settings.check_updates} onChange={(value) => update("check_updates", value)} />
+        <CheckSetting label={t("settings.shutdownOnFinish")} checked={settings.shutdown_on_finish} onChange={(value) => update("shutdown_on_finish", value)} />
       </div>
+      <p className="settings-hint">{t("settings.shutdownHint")}</p>
       <div className="settings-update-row">
         <button className="button-secondary" onClick={() => void checkUpdates()} disabled={checkingUpdates} aria-busy={checkingUpdates}>
           <RefreshCw size={15} className={checkingUpdates ? "spin" : undefined} />
           {checkingUpdates ? t("settings.checkingUpdates") : t("settings.checkUpdatesButton")}
         </button>
         <span>{t("settings.updateNote")}</span>
+      </div>
+      <div className="settings-context-row">
+        <div>
+          <strong>{t("settings.contextMenu")}</strong>
+          <span>{t("settings.contextMenuHint")}</span>
+        </div>
+        <button
+          className="button-secondary"
+          onClick={() => void toggleContextMenu()}
+          disabled={contextMenuBusy || !isTauri()}
+          aria-busy={contextMenuBusy}
+        >
+          {contextMenuEnabled ? <X size={15} /> : <Check size={15} />}
+          {contextMenuBusy
+            ? t("settings.contextMenuWorking")
+            : contextMenuEnabled
+              ? t("settings.contextMenuRemove")
+              : t("settings.contextMenuAdd")}
+        </button>
       </div>
       <div className="settings-actions">
         <button className="button-secondary" onClick={() => void resetSettings()} disabled={busy}>

@@ -2,6 +2,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { AnimatePresence, motion } from "framer-motion";
@@ -14,6 +15,7 @@ import {
   Image,
   Library,
   ListMusic,
+  Power,
   RotateCcw,
   Search,
   Settings2,
@@ -24,10 +26,11 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PathField, SelectionPanel, type SelectionSummary } from "./components/SelectionControls";
-import { FeatureWorkbench } from "./components/FeatureWorkbench";
+import { FeatureWorkbench, type WorkbenchPalette } from "./components/FeatureWorkbench";
 import { SettingsPanel, type AppSettings } from "./components/SettingsPanel";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { isMessage, useI18n, type Message } from "./i18n";
+import { applyTheme, systemThemeMedia } from "./theme";
 
 type Section =
   | "convert"
@@ -169,11 +172,20 @@ interface AppPaths {
 const audioExtensions = [
   "aac", "aif", "aiff", "ape", "flac", "m4a", "mp3", "ogg", "opus", "wav", "wma",
 ];
+
+function firstAudioPath(paths: string[]): string | undefined {
+  return paths.find((path) => {
+    const lower = path.toLocaleLowerCase();
+    return audioExtensions.some((extension) => lower.endsWith(`.${extension}`));
+  });
+}
 const folderStorageKey = "opusmate.recentFolders";
 const sourceFolderStorageKey = "opusmate.lastSourceFolder";
 const outputStorageKey = "opusmate.outputFolder";
 const sameFolderStorageKey = "opusmate.sameFolder";
 const onboardingStorageKey = "opusmate.seenOnboarding";
+const longTaskNotificationMs = 10_000;
+const shutdownDelaySeconds = 60;
 const libraryPageSize = 400;
 const libraryRowHeight = 58;
 const libraryViewportRows = 14;
@@ -215,6 +227,18 @@ function isCancelledError(error: unknown): boolean {
   return text.includes("cancelada") || text.includes("cancelled") || text.includes("canceled");
 }
 
+async function sendTaskNotification(title: string, body: string) {
+  if (!isTauri()) return;
+  try {
+    let granted = await isPermissionGranted();
+    if (!granted) granted = (await requestPermission()) === "granted";
+    if (!granted) return;
+    sendNotification({ title, body });
+  } catch {
+    // La notificación es opcional: si el sistema la rechaza, el aviso interno basta.
+  }
+}
+
 function App() {
   const { t, translateMessage, formatNumber, formatBytes, locale, setPreference } = useI18n();
   const [section, setSection] = useState<Section>("library");
@@ -249,6 +273,7 @@ function App() {
   const [convertLufs, setConvertLufs] = useState(-18);
   const [convertTemplate, setConvertTemplate] = useState("{artist} - {title}");
   const [activeJob, setActiveJob] = useState("");
+  const [shutdownSeconds, setShutdownSeconds] = useState<number | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [portable, setPortable] = useState(false);
   const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null);
@@ -269,6 +294,9 @@ function App() {
   const tracksRequestId = useRef(0);
   const commandInput = useRef<HTMLInputElement>(null);
   const libraryScroll = useRef<HTMLDivElement>(null);
+  const startupPathsRequest = useRef<Promise<string[]> | null>(null);
+  const startupPathsApplied = useRef(false);
+  const workbenchPalette = useRef<WorkbenchPalette | null>(null);
 
   const errorText = useCallback(
     (error: unknown) => {
@@ -297,7 +325,6 @@ function App() {
       setOutputFolder(settings.output_directory);
       localStorage.setItem(outputStorageKey, settings.output_directory);
     }
-    document.documentElement.dataset.theme = settings.theme;
     setConvertNormalize(settings.normalize);
     setConvertCleanTags(settings.clean_tags);
     setConvertCovers(settings.copy_covers);
@@ -305,6 +332,19 @@ function App() {
     setConvertTemplate(settings.filename_template || "{artist} - {title}");
     setPreference(settings.language);
   }, [setPreference]);
+
+  // El tema `system` sigue al sistema operativo en vivo; `light` y `dark`
+  // aplican el valor fijo guardado en Ajustes.
+  useEffect(() => {
+    const preference = appSettings?.theme ?? "dark";
+    applyTheme(preference);
+    if (preference !== "system") return;
+    const media = systemThemeMedia();
+    if (!media) return;
+    const update = () => applyTheme("system");
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [appSettings?.theme]);
 
   const selectedTrackSet = useMemo(() => new Set(selectedTrackPaths), [selectedTrackPaths]);
 
@@ -461,10 +501,16 @@ function App() {
           t("task.summarySuffix", { summary: detail, seconds }),
           Boolean(payload.undoAvailable),
         );
+        if (payload.task === "task.convert" && payload.elapsedMs >= longTaskNotificationMs) {
+          void sendTaskNotification(t("notification.convertFinishedTitle"), summary || detail);
+        }
       } else if (payload.stage === "cancelled") {
         announce("info", summary || t("notice.cancelled"));
       } else if (summary) {
         announce("error", summary);
+        if (payload.task === "task.convert" && payload.elapsedMs >= longTaskNotificationMs) {
+          void sendTaskNotification(t("notification.convertErrorTitle"), summary);
+        }
       }
     })
       .then((unlisten) => {
@@ -564,6 +610,9 @@ function App() {
         setCommandIndex(0);
       } else if (event.key === "Escape") {
         setCommandOpen(false);
+      } else if ((event.ctrlKey || event.metaKey) && event.key === ",") {
+        event.preventDefault();
+        setSection("settings");
       } else if ((event.ctrlKey || event.metaKey) && /^[1-8]$/.test(event.key)) {
         event.preventDefault();
         setSection(sections[Number(event.key) - 1].id);
@@ -618,8 +667,8 @@ function App() {
         localStorage.setItem(sourceFolderStorageKey, selectedFolder);
         rememberFolder(selectedFolder);
       }
-      if (summary.paths.length > 0 && !convertSource) {
-        setConvertSource(summary.paths[0]);
+      if (summary.paths.length > 0) {
+        setConvertSource((current) => current || summary.paths[0]);
       }
       if (summary.valid_files === 0) {
         announce("info", t("notice.ignored", { count: summary.ignored_files }, summary.ignored_files));
@@ -641,7 +690,7 @@ function App() {
     } finally {
       setSelectionBusy(false);
     }
-  }, [announce, convertSource, errorText, formatBytes, formatNumber, rememberFolder, t]);
+  }, [announce, errorText, formatBytes, formatNumber, rememberFolder, t]);
 
   const chooseFiles = useCallback(async (multiple = true) => {
     if (!isTauri()) {
@@ -686,6 +735,73 @@ function App() {
       return "";
     }
   }, [addSources, announce, errorText, t]);
+
+  // Arranque desde el menú contextual o con una ruta como argumento.
+  useEffect(() => {
+    if (!isTauri() || startupPathsApplied.current) return;
+    startupPathsRequest.current ??= invoke<string[]>("startup_paths").catch(() => []);
+    let active = true;
+    void startupPathsRequest.current.then((paths) => {
+      if (!active || startupPathsApplied.current) return;
+      startupPathsApplied.current = true;
+      if (paths.length === 0) return;
+      setSection("convert");
+      const source = firstAudioPath(paths);
+      if (source) setConvertSource(source);
+      void addSources(paths);
+    });
+    return () => {
+      active = false;
+    };
+  }, [addSources]);
+
+  // Si la app ya estaba abierta, la segunda instancia le pasa las rutas.
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    void listen<string[]>("open-paths", (event) => {
+      if (!active || !Array.isArray(event.payload) || event.payload.length === 0) return;
+      setSection("convert");
+      const source = firstAudioPath(event.payload);
+      if (source) setConvertSource(source);
+      void addSources(event.payload);
+    })
+      .then((unlisten) => {
+        if (active) stop = unlisten;
+        else unlisten();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, [addSources]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (commandOpen) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase() === "o") {
+        event.preventDefault();
+        void chooseFiles(true);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [chooseFiles, commandOpen]);
+
+  useEffect(() => {
+    if (shutdownSeconds === null) return;
+    if (shutdownSeconds <= 0) {
+      setShutdownSeconds(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShutdownSeconds((current) => (current === null ? null : current - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [shutdownSeconds]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -751,6 +867,49 @@ function App() {
     announce("info", t("notice.selectionEmpty"));
   }
 
+  async function toggleShutdownOnFinish(checked: boolean) {
+    if (!appSettings) return;
+    const next = { ...appSettings, shutdown_on_finish: checked };
+    setAppSettings(next);
+    if (!isTauri()) return;
+    try {
+      await invoke("save_app_settings", { config: next });
+    } catch (error) {
+      setAppSettings(appSettings);
+      announce("error", t("notice.settingsSaveError", { detail: errorText(error) }));
+    }
+  }
+
+  async function updatePreference(patch: Partial<AppSettings>) {
+    if (!appSettings) {
+      if (patch.theme) applyTheme(patch.theme);
+      return;
+    }
+    const next = { ...appSettings, ...patch };
+    if (!isTauri()) {
+      applySettings(next);
+      return;
+    }
+    try {
+      await invoke("save_app_settings", { config: next });
+      applySettings(next);
+      announce("info", t("notice.settingsSaved"));
+    } catch (error) {
+      announce("error", t("notice.settingsSaveError", { detail: errorText(error) }));
+    }
+  }
+
+  async function cancelScheduledShutdown() {
+    setShutdownSeconds(null);
+    if (!isTauri()) return;
+    try {
+      await invoke("cancel_shutdown");
+      announce("info", t("notice.shutdownCancelled"));
+    } catch (error) {
+      announce("error", t("notice.shutdownCancelError", { detail: errorText(error) }));
+    }
+  }
+
   async function selectRecent(path: string) {
     setFolder(path);
     await addSources([path]);
@@ -810,6 +969,10 @@ function App() {
     if (!convertTemplate.trim()) {
       announce("error", t("notice.templateRequired"));
       return;
+    }
+    if (shutdownSeconds !== null) {
+      setShutdownSeconds(null);
+      if (isTauri()) void invoke("cancel_shutdown").catch(() => {});
     }
     const jobId = crypto.randomUUID();
     setActiveJob(jobId);
@@ -874,6 +1037,15 @@ function App() {
         outputBytes: result.outputBytes ?? 0,
         resultFolder: firstOutput ? parentDir(firstOutput) : "",
       });
+      if (appSettings?.shutdown_on_finish && !result.cancelled && converted > 0) {
+        try {
+          await invoke("schedule_shutdown", { delaySeconds: shutdownDelaySeconds });
+          setShutdownSeconds(shutdownDelaySeconds);
+          announce("info", t("notice.shutdownScheduled", { seconds: shutdownDelaySeconds }));
+        } catch (error) {
+          announce("error", t("notice.shutdownError", { detail: errorText(error) }));
+        }
+      }
     } catch (error) {
       if (isCancelledError(error)) {
         announce("info", t("notice.conversionCancelled"));
@@ -905,15 +1077,52 @@ function App() {
     }
   }
 
+  const workbenchActions = workbenchPalette.current;
   const commandEntries = [
     ...sections.map(({ id }) => ({
+      id: `section.${id}`,
       label: t("command.open", { section: t(sectionLabels[id]) }),
       action: () => setSection(id),
     })),
-    { label: t("command.chooseFiles"), action: () => void chooseFiles(true) },
-    { label: t("command.scan"), action: () => void scan() },
-    { label: t("command.convert"), action: () => void convert() },
-    { label: t("command.clear"), action: clearSelection },
+    { id: "choose-files", label: t("command.chooseFiles"), action: () => void chooseFiles(true) },
+    { id: "choose-folder", label: t("command.chooseFolder"), action: () => void chooseFolder("source") },
+    { id: "scan", label: t("command.scan"), action: () => void scan() },
+    { id: "convert", label: t("command.convert"), action: () => void convert() },
+    { id: "clear", label: t("command.clear"), action: clearSelection },
+    ...(workbenchActions
+      ? [
+          {
+            id: "tool-analyze",
+            label: t("command.analyze", { tool: t(workbenchActions.labelKey) }),
+            action: () => workbenchActions.analyze(),
+          },
+          ...(workbenchActions.canApply
+            ? [
+                {
+                  id: "tool-apply",
+                  label: t("command.apply", { tool: t(workbenchActions.labelKey) }),
+                  action: () => workbenchActions.apply(),
+                },
+              ]
+            : []),
+        ]
+      : []),
+    ...(undoAvailable
+      ? [{ id: "undo", label: t("command.undo"), action: () => void undoLastOperation() }]
+      : []),
+    ...(activeJob
+      ? [{ id: "cancel-job", label: t("command.cancel"), action: () => void cancelConversion() }]
+      : []),
+    ...(shutdownSeconds !== null
+      ? [{ id: "cancel-shutdown", label: t("command.cancelShutdown"), action: () => void cancelScheduledShutdown() }]
+      : []),
+    { id: "theme-dark", label: t("command.themeDark"), action: () => void updatePreference({ theme: "dark" }) },
+    { id: "theme-light", label: t("command.themeLight"), action: () => void updatePreference({ theme: "light" }) },
+    { id: "theme-system", label: t("command.themeSystem"), action: () => void updatePreference({ theme: "system" }) },
+    { id: "language-auto", label: t("command.languageAuto"), action: () => void updatePreference({ language: "auto" }) },
+    { id: "language-es", label: t("command.languageEs"), action: () => void updatePreference({ language: "es" }) },
+    { id: "language-en", label: t("command.languageEn"), action: () => void updatePreference({ language: "en" }) },
+    { id: "check-updates", label: t("command.checkUpdates"), action: () => void checkForUpdates(true) },
   ].filter((entry) => entry.label.toLocaleLowerCase(locale).includes(commandQuery.trim().toLocaleLowerCase(locale)));
 
   const convertSources = selection.paths.length > 0
@@ -1185,6 +1394,7 @@ function App() {
                   section="library"
                   paths={selectedTrackPaths.length ? selectedTrackPaths : selection.paths}
                   settings={appSettings}
+                  paletteRef={workbenchPalette}
                   onUndoAvailabilityChange={setUndoAvailable}
                   onNotice={announce}
                 />
@@ -1285,6 +1495,15 @@ function App() {
                       {t("convert.template")}
                       <input value={convertTemplate} onChange={(event) => setConvertTemplate(event.target.value)} placeholder="{artist} - {title}" />
                     </label>
+                    <label className="field-check">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(appSettings?.shutdown_on_finish)}
+                        disabled={!appSettings}
+                        onChange={(event) => void toggleShutdownOnFinish(event.target.checked)}
+                      />
+                      {t("convert.shutdownOnFinish")}
+                    </label>
                   </fieldset>
                 </div>
                 {opusSourceCount > 0 && (
@@ -1372,6 +1591,7 @@ function App() {
                 section={section}
                 paths={selection.paths}
                 settings={appSettings}
+                paletteRef={workbenchPalette}
                 onUndoAvailabilityChange={setUndoAvailable}
                 onNotice={announce}
               />
@@ -1381,6 +1601,16 @@ function App() {
       </section>
 
       <TaskBar />
+
+      {shutdownSeconds !== null && (
+        <div className="shutdown-banner" role="status">
+          <Power size={16} />
+          <span>{t("convert.shutdownBanner", { seconds: shutdownSeconds })}</span>
+          <button className="button-secondary" onClick={() => void cancelScheduledShutdown()}>
+            {t("convert.shutdownCancel")}
+          </button>
+        </div>
+      )}
 
       <AnimatePresence>
         {updateVisible && pendingUpdate && (
@@ -1429,7 +1659,7 @@ function App() {
                 {commandEntries.map((entry, index) => (
                   <button
                     className={index === commandIndex ? "active" : ""}
-                    key={entry.label}
+                    key={entry.id}
                     onMouseEnter={() => setCommandIndex(index)}
                     onClick={() => { entry.action(); setCommandOpen(false); }}
                   >
@@ -1461,7 +1691,9 @@ function App() {
               </ol>
               <p>
                 {t("guide.shortcutsPrefix")} <kbd>Ctrl K</kbd> {t("guide.shortcutsPalette")}{" "}
-                <kbd>Ctrl 1–8</kbd> {t("guide.shortcutsSections")}
+                <kbd>Ctrl 1–8</kbd> {t("guide.shortcutsSections")}{" "}
+                <kbd>Ctrl ,</kbd> {t("guide.shortcutsSettings")}{" "}
+                <kbd>Ctrl O</kbd> {t("guide.shortcutsFiles")}
               </p>
               <button className="button-primary" onClick={() => { localStorage.setItem(onboardingStorageKey, "true"); setShowGuide(false); }}>
                 {t("guide.start")}

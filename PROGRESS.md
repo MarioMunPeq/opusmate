@@ -134,6 +134,38 @@ Pendiente de prueba manual:
 - Arrancar con el sistema en inglés y en otro idioma para comprobar la detección
   inicial (inglés frente a español).
 
+## Comodidad 0.8.0
+
+| Elemento | Estado | Detalle |
+|---|---|---|
+| Tema | Hecha | Tema oscuro, claro y Sistema (`theme.ts` + `matchMedia` en vivo); se aplica al instante y se guarda en Ajustes. |
+| Paleta y atajos | Hecha | `Ctrl+K` con secciones, archivos/carpeta, analizar/aplicar, deshacer, cancelar tarea o apagado, tema, idioma y actualizaciones; `Ctrl+,`, `Ctrl+O` y `Ctrl+1–8`. |
+| Ajustes por herramienta | Hecha | Opciones persistentes por operación en `localStorage` (`opusmate.toolOptions`) sobre los valores por defecto de Ajustes. |
+| Notificaciones | Hecha | Aviso del sistema al terminar tareas de más de 10 s con `tauri-plugin-notification` y permiso solicitado al vuelo. |
+| Apagado al terminar | Hecha | `shutdown_on_finish` en la configuración; `shutdown /s /t 60` solo tras conversión con archivos convertidos, con cuenta atrás cancelable (`shutdown /a`). |
+| Menú contextual | Hecha | «Convertir con OpusMate» en `.aac`–`.wma` y carpetas en `HKEY_CURRENT_USER`; estado/aplicar/quitar desde Ajustes. |
+| Instancia única | Hecha | `tauri-plugin-single-instance` enfoca la ventana y envía las rutas al frontend (`open-paths`), igual que los argumentos de arranque. |
+| Documentación | Hecha | README (es/en), CHANGELOG 0.8.0, ROADMAP actualizado y versión 0.8.0 en workspace, app, package y Tauri. |
+
+Validación de esta etapa:
+
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` y
+  `cargo test --workspace`: correctos (88 core, 3 cancelación, 1 conversión sin
+  `ffprobe`, 5 CLI y 10 app).
+- `npm run lint` y `npm run build`: correctos; paridad de 638 claves en ambos
+  diccionarios.
+
+Pendiente de prueba manual:
+
+- Alternar tema Oscuro / Claro / Sistema y comprobar que sigue al sistema en vivo.
+- Probar la paleta `Ctrl+K` y los atajos `Ctrl+,`, `Ctrl+O` y `Ctrl+1–8`.
+- Cambiar opciones en varias herramientas, cerrar y reabrir la app.
+- Convertir una cola de más de 10 s y revisar la notificación del sistema.
+- Activar «Apagar el equipo al terminar», completar una conversión y cancelar la
+  cuenta atrás antes de que termine.
+- Activar/desactivar el menú contextual y abrir archivos o carpetas con
+  «Convertir con OpusMate» con la app abierta y cerrada.
+
 ## Portado y pendientes
 
 - `rules.example.toml` se conserva en formato compartido. Rust carga patrones de

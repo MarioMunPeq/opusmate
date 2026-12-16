@@ -106,6 +106,7 @@ too long.
 | **Tools** | Artist/Album organization, M3U/M3U8 playlists, direct CUE splitting to Opus, backups and restore. |
 | **CLI** | Every flow above from the terminal, with `--dry-run`, JSON/CSV reports and persistent configuration. |
 | **Language** | Spanish and English interface, switched instantly from Settings; dates, sizes, numbers and plurals adapt to the language. |
+| **Theme and comfort** | Dark, light or System theme (follows the OS live), `Ctrl+K` command palette, `Ctrl+,`, `Ctrl+O` and `Ctrl+1–8` shortcuts, per-tool settings remembered across sessions, system notification when tasks over 10 s finish, optional shutdown-on-finish (cancellable) and a “Convert with OpusMate” Windows Explorer context menu. |
 
 ## Download and installation
 
@@ -192,6 +193,12 @@ folder while OpusMate is closed. The `data` folder is preserved.
 
 The preview shows the final path before anything is written. The global bar
 shows the current file, speed, remaining time and lets you actually cancel.
+
+In **Settings** you can change the theme (Dark, Light or System), enable the
+“Convert with OpusMate” context menu for audio files and folders, and choose
+**Shut down the computer when finished** for a conversion (with a cancellable
+60 s countdown). Press `Ctrl+K` to open the command palette with every action;
+each tool remembers its settings across sessions.
 
 ## CLI
 

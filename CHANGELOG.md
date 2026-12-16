@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.0
+
+- Tema claro completo y opción **Sistema** que sigue al sistema operativo en
+  vivo, con transición inmediata desde **Ajustes** sin reiniciar.
+- Paleta de comandos `Ctrl+K` más completa: secciones, elegir archivos o
+  carpeta, analizar y aplicar de la herramienta activa, deshacer, cancelar
+  tarea o apagado, cambiar tema o idioma y comprobar actualizaciones. Nuevos
+  atajos `Ctrl+,` (Ajustes), `Ctrl+O` (abrir archivos) y `Ctrl+1–8`.
+- Cada herramienta recuerda sus opciones entre sesiones (calidad, formato,
+  filtros, columnas, etc.) partiendo de los ajustes globales.
+- Notificación del sistema al terminar una conversión o tarea de más de 10 s,
+  con permiso solicitado solo cuando hace falta.
+- Opción **Apagar el equipo al terminar** para colas largas: programa
+  `shutdown /s /t 60` solo si hubo archivos convertidos, con cuenta atrás
+  visible y cancelable desde la app o la paleta.
+- Menú contextual de Windows «Convertir con OpusMate» en archivos de audio y
+  carpetas, activable desde **Ajustes**; escribe solo en `HKEY_CURRENT_USER`.
+  La app usa una única instancia: si ya está abierta, recibe las rutas para
+  convertirlas al momento.
+
 ## 0.7.0
 
 - La interfaz ya está disponible en español e inglés. El idioma se elige en

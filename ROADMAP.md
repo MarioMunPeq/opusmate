@@ -1,6 +1,6 @@
 # Roadmap de OpusMate
 
-Estado actual: **v0.7.0** publicada (interfaz bilingüe español/inglés, actualizaciones automáticas, Windows 10/11).
+Estado actual: **v0.8.0** publicada (comodidad completa: tema claro y de sistema, atajos y paleta, ajustes por herramienta, notificaciones, apagado al terminar, menú contextual de Windows, interfaz bilingüe y actualizaciones automáticas).
 Este documento recoge las ideas y su prioridad. Se actualiza a medida que se avanza.
 
 **Leyenda:** `[x]` hecho · `[ ]` pendiente · 🔥 prioridad alta · 💡 idea a valorar
@@ -12,8 +12,8 @@ Este documento recoge las ideas y su prioridad. Se actualiza a medida que se ava
 | Fase | Objetivo | Versión orientativa |
 |------|----------|---------------------|
 | 1. Difusión y feedback | Que se vea, que lo prueben y recoger fallos | v0.5.x |
-| 2. Comodidad | Actualizaciones automáticas, inglés, mejoras de uso | v0.6 – v0.7 |
-| 3. Funciones inteligentes | Huella acústica, modo vigilancia, perfiles de dispositivo | v0.8 – v0.9 |
+| 2. Comodidad | Actualizaciones automáticas, inglés, tema, atajos, notificaciones y menú contextual | v0.6 – v0.8 |
+| 3. Funciones inteligentes | Huella acústica, modo vigilancia, perfiles de dispositivo | v0.9 |
 | 4. Calidad y alcance | Tests de interfaz, Linux/macOS, firma del `.exe` | v0.9 – v1.0 |
 
 ---
@@ -37,6 +37,8 @@ Este documento recoge las ideas y su prioridad. Se actualiza a medida que se ava
   (la portable solo avisa y enlaza a la Release)
 - [x] Interfaz en español e inglés con cambio de idioma al instante y README en
   inglés completo
+- [x] Fase 2 de comodidad: tema claro y de sistema, paleta y atajos, ajustes por
+  herramienta, notificación y apagado al terminar, menú contextual de Windows
 
 ---
 
@@ -49,7 +51,7 @@ Este documento recoge las ideas y su prioridad. Se actualiza a medida que se ava
 
 ---
 
-## Fase 2: Comodidad (v0.6)
+## Fase 2: Comodidad (v0.6 – v0.8)
 
 ### [x] 🔥 Actualizaciones automáticas desde GitHub Releases (v0.6.0)
 
@@ -116,14 +118,27 @@ parámetros y se traducen en la interfaz; fechas, tamaños, números y plurales 
 `Intl`. La configuración antigua sigue siendo compatible y las pruebas
 comprueban que ambos diccionarios tienen exactamente las mismas claves.
 
-### Otras mejoras de comodidad
+### [x] 🔥 Otras mejoras de comodidad (v0.8.0)
 
-- [ ] Tema claro además del oscuro
-- [ ] Atajos de teclado y paleta de comandos más completa (`Ctrl+K`)
-- [ ] Recordar los ajustes de cada herramienta entre sesiones
-- [ ] Notificación del sistema al terminar una conversión larga
-- [ ] Opción «Apagar el equipo al terminar» para colas muy largas
-- [ ] Integración con el menú contextual de Windows («Convertir con OpusMate»)
+Hecho: tema claro completo y opción **Sistema** que sigue al sistema operativo en
+vivo (`matchMedia`); la paleta `Ctrl+K` reúne todas las acciones (secciones,
+archivos y carpetas, analizar/aplicar de la herramienta activa, deshacer,
+cancelar tarea o apagado, tema, idioma y comprobar actualizaciones) y se añaden
+`Ctrl+,`, `Ctrl+O` y `Ctrl+1–8`. Cada herramienta recuerda sus opciones entre
+sesiones en `localStorage`, tomando Ajustes como base sin pisar los cambios del
+usuario. Las conversiones de más de 10 s avisan al sistema al terminar y la
+opción **Apagar el equipo al terminar** programa `shutdown /s /t 60` (cancelable
+desde la app o la paleta) solo si hubo archivos convertidos. El menú contextual
+de Windows («Convertir con OpusMate» en archivos de audio y carpetas) se activa
+desde Ajustes, escribe solo en `HKEY_CURRENT_USER` y reutiliza la instancia
+abierta mediante `tauri-plugin-single-instance`.
+
+- [x] Tema claro además del oscuro
+- [x] Atajos de teclado y paleta de comandos más completa (`Ctrl+K`)
+- [x] Recordar los ajustes de cada herramienta entre sesiones
+- [x] Notificación del sistema al terminar una conversión larga
+- [x] Opción «Apagar el equipo al terminar» para colas muy largas
+- [x] Integración con el menú contextual de Windows («Convertir con OpusMate»)
 
 ---
 

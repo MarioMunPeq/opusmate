@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Check, ChevronDown, FolderOpen, RotateCcw, WandSparkles } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { isMessage, useI18n, type I18nValue, type Message } from "../i18n";
 import type { AppSettings } from "./SettingsPanel";
 
@@ -43,10 +43,18 @@ function isCancellation(error: unknown) {
   return text.includes("cancelada") || text.includes("cancelled") || text.includes("canceled");
 }
 
+export interface WorkbenchPalette {
+  analyze: () => void;
+  apply: () => void;
+  canApply: boolean;
+  labelKey: string;
+}
+
 interface FeatureWorkbenchProps {
   section: SectionName;
   paths: string[];
   settings?: AppSettings | null;
+  paletteRef?: MutableRefObject<WorkbenchPalette | null>;
   onUndoAvailabilityChange?: (available: boolean) => void;
   onNotice: (kind: "success" | "error" | "info", text: string) => void;
 }
@@ -109,29 +117,78 @@ const defaultOptions: Options = {
   maxDimension: 1000,
 };
 
+const toolOptionsStorageKey = "opusmate.toolOptions";
+
+/** Opciones iniciales de una herramienta con los valores de Ajustes como base. */
+function baselineOptions(operation: string, settings?: AppSettings | null): Options {
+  const options: Options = {
+    ...defaultOptions,
+    fields: [...(defaultOptions.fields as string[])],
+  };
+  if (operation === "metadata-prune") options.fields = [];
+  if (operation === "metadata-normalize" || operation === "metadata-incomplete") {
+    options.fields = ["artist", "title", "album", "genre"];
+  }
+  if (operation === "metadata-autofill") options.template = "{track:02} - {artist} - {title}";
+  if (operation === "metadata-rename") options.template = "{artist} - {title}";
+  if (operation === "report") options.format = "json";
+  if (settings) {
+    if (settings.output_directory) options.outputDirectory = settings.output_directory;
+    if (settings.ffmpeg_path) options.ffmpeg = settings.ffmpeg_path;
+    if (settings.rules_path) options.rules = settings.rules_path;
+    options.targetLufs = settings.target_lufs;
+  }
+  return options;
+}
+
+function loadStoredToolOptions(): Record<string, Options> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(toolOptionsStorageKey) ?? "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const stored: Record<string, Options> = {};
+    for (const [operation, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const options: Options = {};
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") {
+          options[key] = item;
+        } else if (Array.isArray(item) && item.every((entry) => typeof entry === "string")) {
+          options[key] = item;
+        }
+      }
+      if (Object.keys(options).length > 0) stored[operation] = options;
+    }
+    return stored;
+  } catch {
+    return {};
+  }
+}
+
+function persistToolOptions(stored: Record<string, Options>) {
+  try {
+    localStorage.setItem(toolOptionsStorageKey, JSON.stringify(stored));
+  } catch {
+    // El almacenamiento local puede no estar disponible; la sesión sigue funcionando.
+  }
+}
+
 const rowHeight = 62;
 const viewportHeight = 434;
 
-export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityChange, onNotice }: FeatureWorkbenchProps) {
+export function FeatureWorkbench({ section, paths, settings, paletteRef, onUndoAvailabilityChange, onNotice }: FeatureWorkbenchProps) {
   const { t, translateMessage } = useI18n();
   const [operation, setOperation] = useState(operations[section][0].id);
-  const [options, setOptions] = useState<Options>(defaultOptions);
+  const [storedOptions, setStoredOptions] = useState<Record<string, Options>>(loadStoredToolOptions);
   const [analysis, setAnalysis] = useState<ToolAnalysis | null>(null);
   const [busy, setBusy] = useState(false);
   const [undoAvailable, setUndoAvailable] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [showLocation, setShowLocation] = useState(false);
 
-  useEffect(() => {
-    if (!settings) return;
-    setOptions((current) => ({
-      ...current,
-      outputDirectory: current.outputDirectory || settings.output_directory || "",
-      ffmpeg: current.ffmpeg || settings.ffmpeg_path || "",
-      rules: current.rules || settings.rules_path || "",
-      targetLufs: settings.target_lufs,
-    }));
-  }, [settings?.ffmpeg_path, settings?.output_directory, settings?.rules_path, settings?.target_lufs]);
+  const options = useMemo<Options>(() => ({
+    ...baselineOptions(operation, settings),
+    ...(storedOptions[operation] ?? {}),
+  }), [operation, settings, storedOptions]);
 
   const selectedCount = analysis?.rows.filter((row) => row.selected).length ?? 0;
   const isReadOnly = operation === "compare" || operation === "metadata-incomplete" || operation === "fake-lossless";
@@ -149,7 +206,14 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
   }, [analysis?.rows, scrollTop]);
 
   function setOption(key: string, value: OptionValue) {
-    setOptions((current) => ({ ...current, [key]: value }));
+    setStoredOptions((current) => {
+      const next = {
+        ...current,
+        [operation]: { ...(current[operation] ?? {}), [key]: value },
+      };
+      persistToolOptions(next);
+      return next;
+    });
   }
 
   async function pickPath(key: string, extensions?: string[], directory = false) {
@@ -281,14 +345,27 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
   }
 
   const canApply = analysis && !isReadOnly && analysis.rows.some((row) => row.selected);
-  const operationLabel = operations[section].find((item) => item.id === operation)?.labelKey;
+  const operationLabel = operations[section].find((item) => item.id === operation)?.labelKey ?? operation;
+
+  useEffect(() => {
+    if (!paletteRef) return;
+    paletteRef.current = {
+      analyze: () => void analyze(),
+      apply: () => void applySelected(),
+      canApply: Boolean(canApply),
+      labelKey: operationLabel,
+    };
+    return () => {
+      if (paletteRef.current?.labelKey === operationLabel) paletteRef.current = null;
+    };
+  });
 
   return (
     <section className="workbench-card">
       <div className="workbench-heading">
         <div>
           <div className="eyebrow">{t("workbench.eyebrow")}</div>
-          <h2>{operationLabel ? t(operationLabel) : operation}</h2>
+          <h2>{t(operationLabel)}</h2>
           <p>{t("workbench.description")}</p>
         </div>
         {undoAvailable && (
@@ -304,14 +381,7 @@ export function FeatureWorkbench({ section, paths, settings, onUndoAvailabilityC
           <select
             value={operation}
             onChange={(event) => {
-              const nextOperation = event.target.value;
-              setOperation(nextOperation);
-              if (nextOperation === "metadata-prune") setOption("fields", []);
-              if (nextOperation === "metadata-normalize" || nextOperation === "metadata-incomplete") {
-                setOption("fields", ["artist", "title", "album", "genre"]);
-              }
-              if (nextOperation === "metadata-autofill") setOption("template", "{track:02} - {artist} - {title}");
-              if (nextOperation === "metadata-rename") setOption("template", "{artist} - {title}");
+              setOperation(event.target.value);
               setAnalysis(null);
               setUndoAvailable(false);
             }}

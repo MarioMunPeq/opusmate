@@ -25,6 +25,7 @@ use serde_json::Value;
 use tauri::{Emitter, Manager, State};
 use tracing::{info, warn};
 
+mod context_menu;
 mod logging;
 mod storage;
 mod tools;
@@ -1234,6 +1235,97 @@ fn frontend_ready(ms_since_navigation: f64) {
     );
 }
 
+fn existing_path_args(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    args.into_iter()
+        .filter_map(|argument| {
+            let trimmed = argument.trim();
+            if trimmed.is_empty() || trimmed.starts_with('-') {
+                return None;
+            }
+            Path::new(trimmed).exists().then(|| trimmed.to_owned())
+        })
+        .collect()
+}
+
+/// Rutas recibidas al abrir la app (por ejemplo, desde el menú contextual).
+#[tauri::command]
+fn startup_paths() -> Vec<String> {
+    existing_path_args(std::env::args().skip(1))
+}
+
+const SHUTDOWN_DELAY_SECONDS: u64 = 60;
+
+fn shutdown_args(delay_seconds: u64) -> Vec<String> {
+    vec!["/s".to_owned(), "/t".to_owned(), delay_seconds.to_string()]
+}
+
+/// Programa el apagado del equipo con unos segundos de margen para cancelarlo.
+#[tauri::command]
+fn schedule_shutdown(delay_seconds: Option<u64>) -> Result<(), Message> {
+    let delay = delay_seconds
+        .unwrap_or(SHUTDOWN_DELAY_SECONDS)
+        .clamp(1, 600);
+    #[cfg(windows)]
+    {
+        let result = opusmate_core::process::new_command("shutdown.exe")
+            .args(shutdown_args(delay))
+            .status();
+        match result {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(Message::new("error.shutdownFailed")
+                .with("detail", status)
+                .es(format!("No se pudo programar el apagado: {status}"))),
+            Err(error) => Err(Message::new("error.shutdownFailed")
+                .with("detail", &error)
+                .es(format!("No se pudo programar el apagado: {error}"))),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = delay;
+        Err(Message::new("error.shutdownUnsupported")
+            .es("El apagado automático solo está disponible en Windows."))
+    }
+}
+
+/// Cancela un apagado programado previamente.
+#[tauri::command]
+fn cancel_shutdown() -> Result<(), Message> {
+    #[cfg(windows)]
+    {
+        let result = opusmate_core::process::new_command("shutdown.exe")
+            .arg("/a")
+            .output();
+        match result {
+            Ok(output) if output.status.success() => Ok(()),
+            Ok(output) => {
+                let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                Err(Message::new("error.shutdownCancelFailed")
+                    .with("detail", &detail)
+                    .es(format!("No se pudo cancelar el apagado: {detail}")))
+            }
+            Err(error) => Err(Message::new("error.shutdownCancelFailed")
+                .with("detail", &error)
+                .es(format!("No se pudo cancelar el apagado: {error}"))),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Err(Message::new("error.shutdownUnsupported")
+            .es("El apagado automático solo está disponible en Windows."))
+    }
+}
+
+#[tauri::command]
+fn context_menu_status() -> bool {
+    context_menu::status()
+}
+
+#[tauri::command]
+fn set_context_menu(enabled: bool) -> Result<bool, Message> {
+    context_menu::set_enabled(enabled)
+}
+
 fn main() {
     let process_started = Instant::now();
     let _ = START.set(process_started);
@@ -1248,7 +1340,19 @@ fn main() {
     );
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            let paths = existing_path_args(argv.into_iter().skip(1));
+            if !paths.is_empty() {
+                let _ = app.emit("open-paths", paths);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
@@ -1314,7 +1418,12 @@ fn main() {
             convert_track,
             convert_queue,
             cancel_operation,
-            frontend_ready
+            frontend_ready,
+            startup_paths,
+            schedule_shutdown,
+            cancel_shutdown,
+            context_menu_status,
+            set_context_menu
         ])
         .run(tauri::generate_context!())
         .expect("No se pudo iniciar OpusMate");
@@ -1336,6 +1445,29 @@ mod tests {
             bytes.extend(std::iter::repeat_n(0, frame_size - 4));
         }
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn keeps_only_existing_path_arguments() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("song.mp3");
+        std::fs::write(&file, b"x").unwrap();
+        let missing = temp.path().join("missing.mp3");
+        let args = vec![
+            "--flag".to_owned(),
+            file.to_string_lossy().into_owned(),
+            missing.to_string_lossy().into_owned(),
+            "   ".to_owned(),
+        ];
+        assert_eq!(
+            existing_path_args(args),
+            vec![file.to_string_lossy().into_owned()]
+        );
+    }
+
+    #[test]
+    fn builds_windows_shutdown_arguments() {
+        assert_eq!(shutdown_args(60), vec!["/s", "/t", "60"]);
     }
 
     #[test]

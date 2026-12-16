@@ -102,6 +102,7 @@ vista previa antes de tocar nada y cancelación real cuando algo tarda demasiado
 | **Herramientas** | Organización Artista/Álbum, listas M3U/M3U8, división CUE directa a Opus, copias de seguridad y restauración. |
 | **CLI** | Todos los flujos anteriores desde la terminal, con `--dry-run`, informes JSON/CSV y configuración persistente. |
 | **Idioma** | Interfaz en español e inglés, con cambio inmediato desde Ajustes; fechas, tamaños, números y plurales se adaptan al idioma. |
+| **Tema y comodidad** | Tema oscuro, claro o Sistema (sigue al sistema operativo en vivo), paleta de comandos `Ctrl+K`, atajos `Ctrl+,`, `Ctrl+O` y `Ctrl+1–8`, ajustes por herramienta recordados entre sesiones, notificación del sistema al terminar tareas de más de 10 s, opción de apagar el equipo al terminar (cancelable) y menú contextual «Convertir con OpusMate» en el Explorador de Windows. |
 
 ## Descarga e instalación
 
@@ -189,6 +190,12 @@ carpeta cuando OpusMate esté cerrado. Los datos de `data` se conservan.
 
 La vista previa muestra la ruta final antes de escribir nada. La barra global
 indica archivo actual, velocidad, tiempo restante y permite cancelar de verdad.
+
+En **Ajustes** puedes cambiar el tema (Oscuro, Claro o Sistema), activar el
+menú contextual «Convertir con OpusMate» para archivos de audio y carpetas, y
+optar por **Apagar el equipo al terminar** una conversión (con cuenta atrás de
+60 s cancelable). Pulsa `Ctrl+K` para abrir la paleta de comandos con todas las
+acciones; los ajustes de cada herramienta se recuerdan entre sesiones.
 
 ## CLI
 
