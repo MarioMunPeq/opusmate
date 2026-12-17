@@ -35,6 +35,9 @@ interface SelectionPanelProps {
   onClear: () => void;
   variant?: "default" | "convert";
   dragging?: boolean;
+  manualPath?: string;
+  onManualPathChange?: (path: string) => void;
+  onManualPathBlur?: () => void;
 }
 
 export function PathField({
@@ -94,6 +97,9 @@ export function SelectionPanel({
   onClear,
   variant = "default",
   dragging = false,
+  manualPath = "",
+  onManualPathChange,
+  onManualPathBlur,
 }: SelectionPanelProps) {
   const { t, formatBytes, formatNumber } = useI18n();
   const waveformRef = useRef<HTMLSpanElement>(null);
@@ -131,6 +137,12 @@ export function SelectionPanel({
             </span>
           )}
         </button>
+        {variant === "convert" && summary.paths.length === 0 && onManualPathChange && (
+          <label className="manual-source-path" onClick={(event) => event.stopPropagation()}>
+            <span>{t("convert.sourceLabel")}</span>
+            <input value={manualPath} onChange={(event) => onManualPathChange(event.target.value)} onBlur={onManualPathBlur} placeholder={t("convert.sourcePlaceholder")} aria-label={t("convert.sourceLabel")} />
+          </label>
+        )}
         <div className="drop-actions">
         <button
           type="button"
@@ -164,7 +176,7 @@ export function SelectionPanel({
             }}
             title={t("selection.clear")}
           >
-            <X size={15} />
+            <X size={15} />{variant === "convert" && <span>{t("convert.clearQueue")}</span>}
           </button>
         )}
         </div>

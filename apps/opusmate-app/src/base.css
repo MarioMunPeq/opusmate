@@ -1,7 +1,8 @@
 @import url("./tokens.css");
 * { box-sizing: border-box; }
+html, body, #root { width: 100%; height: 100%; }
 html { color: var(--text); background: var(--bg); font-family: var(--font-body); font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
-body { margin: 0; min-width: 320px; min-height: 100vh; overflow-x: hidden; color: var(--text); background: var(--bg); font-size: var(--font-size-body); }
+body { margin: 0; min-width: 320px; overflow: hidden; color: var(--text); background: var(--bg); font-size: var(--font-size-body); }
 button, input, select, textarea { font: inherit; } button { cursor: pointer; } button:disabled { cursor: wait; } h1, h2, h3, p { margin-top: 0; }
 h1, h2, h3 { font-family: var(--font-display); }
 code, kbd, .numeric, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }

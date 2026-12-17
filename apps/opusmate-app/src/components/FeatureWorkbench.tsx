@@ -1,7 +1,7 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, FolderOpen, RotateCcw, WandSparkles } from "lucide-react";
+import { Check, FolderOpen, RotateCcw, WandSparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { isMessage, useI18n, type I18nValue, type Message } from "../i18n";
 import type { AppSettings } from "./SettingsPanel";
@@ -176,8 +176,6 @@ function persistToolOptions(stored: Record<string, Options>) {
 }
 
 const rowHeight = 62;
-const viewportHeight = 434;
-
 export function FeatureWorkbench({ section, paths, settings, inspectorTarget, paletteRef, onUndoAvailabilityChange, onNotice }: FeatureWorkbenchProps) {
   const { t, translateMessage } = useI18n();
   const [operation, setOperation] = useState(operations[section][0].id);
@@ -187,6 +185,24 @@ export function FeatureWorkbench({ section, paths, settings, inspectorTarget, pa
   const [undoAvailable, setUndoAvailable] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [showLocation, setShowLocation] = useState(false);
+  const [viewportHeight, setViewportHeight] = useState(434);
+  const previewTableRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const table = previewTableRef.current;
+    const page = table?.closest<HTMLElement>(".page");
+    if (!table || !page) return;
+    const update = () => {
+      setViewportHeight(page.clientHeight);
+      const top = table.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop;
+      setScrollTop(Math.max(0, page.scrollTop - top));
+    };
+    update();
+    page.addEventListener("scroll", update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(page);
+    return () => { page.removeEventListener("scroll", update); observer.disconnect(); };
+  }, [analysis]);
 
   const options = useMemo<Options>(() => ({
     ...baselineOptions(operation, settings),
@@ -368,7 +384,6 @@ export function FeatureWorkbench({ section, paths, settings, inspectorTarget, pa
       <label className="tool-select">
         <span>{t("workbench.tool")}</span>
         <AccessibleSelect value={operation} ariaLabel={t("workbench.tool")} onChange={(value) => { setOperation(value); setAnalysis(null); setUndoAvailable(false); }} options={operations[section].map((item) => ({ value: item.id, label: t(item.labelKey) }))} />
-        <ChevronDown size={15} aria-hidden="true" />
       </label>
       {renderOptions(operation, options, setOption, pickPath, pickOutput, paths, t)}
       <button className="button-primary" onClick={() => void analyze()} disabled={busy} aria-busy={busy}>
@@ -394,8 +409,7 @@ export function FeatureWorkbench({ section, paths, settings, inspectorTarget, pa
         <div className="preview-card">
           <div className="preview-toolbar">
             <div>
-              <strong>{translateMessage(analysis.summary)}</strong>
-              <span>{t("workbench.previewCount", { count: analysis.rows.length }, analysis.rows.length)}</span>
+              {!(analysis.summary.key === "analysis.corrupt" && Number(analysis.summary.count ?? analysis.summary.params?.count ?? 0) === 0) && <strong>{translateMessage(analysis.summary)}</strong>}
             </div>
             <div className="preview-actions">
               <button
@@ -418,7 +432,7 @@ export function FeatureWorkbench({ section, paths, settings, inspectorTarget, pa
             </div>
           </div>
           {operation === "compare" && analysis.detail ? <ComparisonSummary detail={analysis.detail} /> : null}
-          <div className="preview-table-scroll" onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
+          <div className="preview-table-scroll" ref={previewTableRef}>
             {analysis.rows.length > 0 ? (
               <table className="preview-table">
                 <thead><tr>
