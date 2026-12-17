@@ -1137,3 +1137,57 @@ button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: no
 .library-table-scroll tbody tr:nth-child(5) { animation-delay: 120ms; }
 .library-table-scroll tbody tr:nth-child(6) { animation-delay: 150ms; }
 @media (prefers-reduced-motion: reduce) { .drop-icon, .drop-zone.is-dragging::before, .quality-presets button.active, .library-table-scroll tbody tr { animation: none !important; } .button-primary::after { display: none; } }
+/* Round 5 visual corrections */
+.nav-item.active { outline: none; box-shadow: none; border-color: transparent; }
+.nav-item:focus:not(:focus-visible) { outline: none; box-shadow: none; }
+.nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.stage:is([data-section="watermarks"],[data-section="metadata"],[data-section="covers"],[data-section="duplicates"]) .selection-panel,
+.stage[data-section="library"] .selection-panel { margin: 0 0 12px; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.stage:is([data-section="watermarks"],[data-section="metadata"],[data-section="covers"],[data-section="duplicates"]) .drop-zone,
+.stage[data-section="library"] .drop-zone { min-height: 64px; flex-wrap: wrap; gap: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); }
+.stage:is([data-section="watermarks"],[data-section="metadata"],[data-section="covers"],[data-section="duplicates"]) .selection-meta { padding: 8px 0 0; }
+.stage:is([data-section="watermarks"],[data-section="metadata"],[data-section="covers"],[data-section="duplicates"]) .preview-empty { min-height: 64px; display: flex; justify-content: flex-start; gap: 10px; padding: 14px 16px; }
+.stage:is([data-section="watermarks"],[data-section="metadata"],[data-section="covers"],[data-section="duplicates"]) .preview-empty > svg { width: 18px; height: 18px; }
+
+.field-check-group { min-width: 0; margin: 0; padding: 0; border: 0; }
+.field-check-group legend { margin-bottom: 6px; color: var(--text-dim); font-size: 12px; font-weight: 500; }
+.field-check-list { display: grid; max-width: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; padding: 0; }
+.field-check-list label { min-width: 0; }
+
+.stage[data-section="settings"] .page { overflow-y: auto; }
+.stage[data-section="settings"] .settings-card { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: start; gap: 0 28px; width: 100%; max-width: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.stage[data-section="settings"] .settings-subnav { position: sticky; z-index: 4; top: 0; grid-column: 1; grid-row: 1 / span 3; align-self: start; padding-top: 8px; background: var(--bg); }
+.settings-subnav a { position: relative; min-height: 36px; border: 0; border-radius: var(--radius-sm); font-size: 12px; font-weight: 500; }
+.settings-subnav a.active { color: var(--text); background: var(--accent-soft); }
+.settings-subnav a.active::before { width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: var(--accent); content: ""; }
+.settings-group { min-width: 0; }
+.settings-group#settings-behavior { grid-column: 2; grid-row: 1; }
+.settings-group#settings-maintenance { grid-column: 2; grid-row: 2; }
+.settings-actions { grid-column: 2; grid-row: 3; }
+.settings-card label, .settings-card .settings-hint { color: var(--text-dim); font-size: 12px; font-weight: 500; }
+.settings-card input, .settings-card .select-trigger { min-height: 40px; }
+.settings-hint { margin: 8px 0 0; }
+.settings-group[id] { scroll-margin-top: 12px; }
+.output-preview { display: grid; gap: 5px; border: 0; padding: 0; white-space: normal; }
+.output-preview > span { color: var(--text-faint); font-size: 11px; }
+.output-preview code { display: block; overflow-wrap: anywhere; padding: 9px 10px; border: 1px solid var(--line); border-radius: var(--radius-xs); color: var(--text); font-family: var(--font-mono); }
+.manual-path-toggle { min-height: 32px; padding: 0 10px; border: 0; color: var(--text-dim); background: transparent; font-size: 12px; }
+.manual-path-toggle:hover { color: var(--accent); }
+.manual-source-path { display: grid; width: min(100%, 420px); grid-template-columns: 1fr; gap: 5px; margin: 0 auto; }
+.manual-source-path span { color: var(--text-faint); font-size: 11px; }
+.manual-source-path input { min-height: 38px; }
+.convert-file-row .file-status > i { display: inline-block; width: 44px; height: 4px; overflow: hidden; margin-right: 7px; border-radius: 10px; background: var(--surface-3); vertical-align: middle; }
+.convert-file-row .file-status > i > b { display: block; width: 100%; height: 100%; transform-origin: left center; background: var(--accent); }
+.convert-file-row.file-failed .file-status { color: var(--danger); }
+@media (max-width: 900px) {
+ .stage[data-section="settings"] .settings-card { grid-template-columns: minmax(0,1fr); gap: 0; }
+ .stage[data-section="settings"] .settings-subnav { top: 0; grid-column: 1; grid-row: 1; display: flex; overflow-x: auto; gap: 4px; padding: 8px 0; }
+ .settings-subnav a { flex: 0 0 auto; }
+ .settings-group#settings-behavior, .settings-group#settings-maintenance, .settings-actions { grid-column: 1; grid-row: auto; }
+}
+@media (max-width: 1100px) { .stage[data-section="settings"] .settings-card { grid-template-columns: 150px minmax(0,1fr); gap: 0 16px; } .stage[data-section="settings"] .settings-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 520px) { .field-check-list { grid-template-columns: 1fr; } }
+@media (min-width: 960px) and (max-width: 1279px) { .stage[data-section="settings"] .settings-card { grid-template-columns: 150px minmax(0,1fr); gap: 0 16px; } .settings-group .settings-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; } }
+@media (max-width: 959px) { .stage[data-section="settings"] .settings-card { grid-template-columns: minmax(0,1fr); } .stage[data-section="settings"] .settings-subnav { position: sticky; top: 0; z-index: 5; } .settings-group .settings-grid { grid-template-columns: minmax(0,1fr); } }
+.page:has(.stage[data-section="settings"]) { width: 100%; max-width: none; margin-inline: 0; scrollbar-gutter: stable; }

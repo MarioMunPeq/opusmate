@@ -671,18 +671,17 @@ function CheckOption({ label, checked, onChange }: { label: string; checked: boo
 function FieldChecks({ value, setOption }: { value: string[]; setOption: (key: string, value: OptionValue) => void }) {
   const { t } = useI18n();
   return (
-    <div className="field-check-list" aria-label={t("workbench.fields")}>
-      {fieldOptions.map(([field, labelKey]) => (
-        <label key={field}>
-          <input
-            type="checkbox"
-            checked={value.includes(field)}
-            onChange={(event) => setOption("fields", event.target.checked ? [...value, field] : value.filter((item) => item !== field))}
-          />
-          {t(labelKey)}
-        </label>
-      ))}
-    </div>
+    <fieldset className="field-check-group">
+      <legend>{t("workbench.fields")}</legend>
+      <div className="field-check-list">
+        {fieldOptions.map(([field, labelKey]) => (
+          <label key={field}>
+            <input type="checkbox" checked={value.includes(field)} onChange={(event) => setOption("fields", event.target.checked ? [...value, field] : value.filter((item) => item !== field))} />
+            {t(labelKey)}
+          </label>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 

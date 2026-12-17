@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { ChevronDown } from "lucide-react";
 
 export interface SelectOption { value: string; label: string; }
-export function AccessibleSelect({ value, options, onChange, ariaLabel, className = "" }: {
-  value: string | number; options: SelectOption[]; onChange: (value: string) => void; ariaLabel?: string; className?: string;
+export function AccessibleSelect({ value, options, onChange, ariaLabel, className = "", title }: {
+  value: string | number; options: SelectOption[]; onChange: (value: string) => void; ariaLabel?: string; className?: string; title?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -35,7 +35,7 @@ export function AccessibleSelect({ value, options, onChange, ariaLabel, classNam
     }
   }
   return <div className={`select-control ${className}`} ref={root}>
-    <button type="button" className="select-trigger" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} aria-controls={listId} onClick={() => { setOpen((state) => !state); setActive(selected); }} onKeyDown={keyDown}>
+    <button type="button" className="select-trigger" aria-label={ariaLabel} title={title ?? options[selected]?.label} aria-haspopup="listbox" aria-expanded={open} aria-controls={listId} onClick={() => { setOpen((state) => !state); setActive(selected); }} onKeyDown={keyDown}>
       <span>{options[selected]?.label ?? normalized}</span><ChevronDown size={16} aria-hidden="true" />
     </button>
     {open && <div className="select-popover" id={listId} role="listbox" aria-label={ariaLabel} tabIndex={0} aria-activedescendant={`${listId}-option-${active}`} ref={list} onKeyDown={keyDown}>

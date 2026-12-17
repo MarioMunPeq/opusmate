@@ -14,7 +14,6 @@ import {
   Check,
   Disc3,
   FileAudio2,
-  FilePlus2,
   FolderOpen,
   Image,
   Library,
@@ -126,6 +125,7 @@ interface ConversionReport {
   sourceBytes: number;
   outputBytes: number;
   resultFolder: string;
+  items: { source: string; status: string; reason?: string }[];
 }
 
 interface QueueResult {
@@ -1079,6 +1079,7 @@ function App() {
         sourceBytes: result.sourceBytes ?? 0,
         outputBytes: result.outputBytes ?? 0,
         resultFolder: firstOutput ? parentDir(firstOutput) : "",
+        items: result.items.map((item) => ({ source: item.source, status: item.status, reason: issues.find((issue) => issue.source === item.source)?.reason })),
       });
       if (appSettings?.shutdown_on_finish && !result.cancelled && converted > 0) {
         try {
@@ -1271,7 +1272,6 @@ function App() {
               <h1>{t(sectionLabels[section])}</h1>
               <div className="page-heading-actions">
                 {undoAvailable && <button className="button-secondary" onClick={() => void undoLastOperation()} title={t("topbar.undoTitle")}><RotateCcw size={15} />{t("topbar.undo")}</button>}
-                {section === "convert" && convertSources.length === 0 && <button className="button-primary" onClick={() => void chooseFiles(true)}><FilePlus2 size={16} />{t("selection.chooseFiles")}</button>}
               </div>
             </div>
 
@@ -1289,6 +1289,8 @@ function App() {
                 manualPath={section === "convert" ? convertSource : undefined}
                 onManualPathChange={section === "convert" ? setConvertSource : undefined}
                 onManualPathBlur={section === "convert" ? () => void validateField("convertSource", convertSource) : undefined}
+                converting={Boolean(activeJob)}
+                conversionItems={conversionReport?.items ?? []}
               />
             )}
 
@@ -1471,13 +1473,13 @@ function App() {
                     const nextSameFolder = value === "adjacent";
                     setSameFolder(nextSameFolder);
                     localStorage.setItem(sameFolderStorageKey, String(nextSameFolder));
-                  }} ariaLabel={t("convert.outputMode")} options={[{ value: "adjacent", label: t("convert.outputAdjacent") }, { value: "custom", label: t("convert.outputCustom") }]} />
+                  }} ariaLabel={t("convert.outputMode")} title={sameFolder ? t("convert.outputAdjacentFull") : t("convert.outputCustom")} options={[{ value: "adjacent", label: t("convert.outputAdjacent") }, { value: "custom", label: t("convert.outputCustom") }]} />
                     </label>
                   {!sameFolder && <PathField label={t("convert.outputFolderLabel")} value={outputFolder} placeholder={t("convert.outputFolderPlaceholder")} validation={pathValidation.output} picker="folder" onChange={(value) => {
                     setOutputFolder(value);
                     localStorage.setItem(outputStorageKey, value);
                   }} onBlur={() => void validateField("output", outputFolder)} onChooseFolder={() => void chooseFolder("output")} />}
-                  <p className="output-preview" title={outputPreview}>{t("convert.finalPath")} <code>{outputPreview}</code></p>
+                  {(convertSources.length > 0 || (!sameFolder && Boolean(outputFolder.trim()))) && <p className="output-preview" title={outputPreview}><span>{t("convert.finalPath")}</span><code>{outputPreview}</code></p>}
                   <label className="filename-control">{t("convert.template")}<input value={convertTemplate} onChange={(event) => setConvertTemplate(event.target.value)} placeholder="{artist} - {title}" /></label>
                 </div>, inspectorTarget)}
                 {opusSourceCount > 0 && (
@@ -1490,7 +1492,7 @@ function App() {
                 {conversionReport && (
                   <div className={`conversion-report ${conversionReport.failed > 0 ? "has-errors" : conversionReport.converted > 0 ? "" : "is-info"}`} role="status">
                     <div className="conversion-result-hero">
-                      <strong>{conversionReport.converted > 0 && conversionReport.sourceBytes > 0 ? `−${formatNumber((Math.max(0, conversionReport.sourceBytes - conversionReport.outputBytes) / conversionReport.sourceBytes) * 100, { maximumFractionDigits: 1 })}%` : t("convert.report.converted", { count: conversionReport.converted }, conversionReport.converted)}</strong>
+                      {conversionReport.converted > 0 && conversionReport.sourceBytes > 0 ? <SavingsPercent value={(Math.max(0, conversionReport.sourceBytes - conversionReport.outputBytes) / conversionReport.sourceBytes) * 100} /> : <strong>{t("convert.report.converted", { count: conversionReport.converted }, conversionReport.converted)}</strong>}
                       {conversionReport.converted > 0 && conversionReport.sourceBytes > 0 && <span>{formatBytes(conversionReport.sourceBytes)} <b>→</b> {formatBytes(conversionReport.outputBytes)}</span>}
                     </div>
                     {conversionReport.converted > 0 && conversionReport.sourceBytes > 0 && <div className="conversion-size-bars" aria-hidden="true"><i style={{ transform: "scaleX(1)" }} /><i style={{ transform: `scaleX(${Math.min(1, conversionReport.outputBytes / conversionReport.sourceBytes)})` }} /></div>}
@@ -1573,7 +1575,7 @@ function App() {
         </div>
       </section>
 
-      <TaskBar onPrimary={() => void convert()} canConvert={convertSources.length > 0 && !activeJob} queueCount={convertSources.length} queueBytes={selection.total_bytes} docked={inspectorOpen && section !== "settings" && window.innerWidth >= 1280} resultVisible={section === "convert" && Boolean(conversionReport || resultPath)} outputPath={conversionReport?.resultFolder || resultPath} canUndo={undoAvailable} onOpenOutput={() => { const path = conversionReport?.resultFolder || resultPath; if (path) void invoke("show_in_explorer", { path }).catch((error: unknown) => announce("error", errorText(error))); }} onUndo={() => void undoLastOperation()} />
+      <TaskBar onPrimary={() => void convert()} canConvert={convertSources.length > 0 && !activeJob} queueCount={convertSources.length} queueBytes={selection.total_bytes} docked={inspectorOpen && section !== "settings" && window.innerWidth >= 1280} resultVisible={section === "convert" && Boolean(conversionReport || resultPath)} failureCount={conversionReport?.failed ?? 0} onViewResults={() => { setSection("convert"); pageScroll.current?.scrollTo({ top: 0 }); }} outputPath={conversionReport?.resultFolder || resultPath} canUndo={undoAvailable} onOpenOutput={() => { const path = conversionReport?.resultFolder || resultPath; if (path) void invoke("show_in_explorer", { path }).catch((error: unknown) => announce("error", errorText(error))); }} onUndo={() => void undoLastOperation()} />
 
       {shutdownSeconds !== null && (
         <div className="shutdown-banner" role="status">
@@ -1727,7 +1729,7 @@ const TrackRow = memo(function TrackRow({
   );
 });
 
-function TaskBar({ onPrimary, canConvert, queueCount, queueBytes, docked, resultVisible, outputPath, canUndo, onOpenOutput, onUndo }: { onPrimary: () => void; canConvert: boolean; queueCount: number; queueBytes: number; docked: boolean; resultVisible: boolean; outputPath: string; canUndo: boolean; onOpenOutput: () => void; onUndo: () => void }) {
+function TaskBar({ onPrimary, canConvert, queueCount, queueBytes, docked, resultVisible, failureCount, onViewResults, outputPath, canUndo, onOpenOutput, onUndo }: { onPrimary: () => void; canConvert: boolean; queueCount: number; queueBytes: number; docked: boolean; resultVisible: boolean; failureCount: number; onViewResults: () => void; outputPath: string; canUndo: boolean; onOpenOutput: () => void; onUndo: () => void }) {
   const { t, formatNumber, formatBytes, formatDuration } = useI18n();
   const [task, setTask] = useState<TaskEvent | null>(null);
   const [visible, setVisible] = useState(false);
@@ -1745,7 +1747,7 @@ function TaskBar({ onPrimary, canConvert, queueCount, queueBytes, docked, result
         setCancelling(false);
       } else {
         setTask((current) => (current && current.jobId === payload.jobId ? { ...current, ...payload } : current));
-        setVisible(payload.stage === "finished");
+        setVisible(payload.stage === "finished" || payload.stage === "error");
       }
     })
       .then((unlisten) => {
@@ -1761,8 +1763,8 @@ function TaskBar({ onPrimary, canConvert, queueCount, queueBytes, docked, result
 
   // Evita parpadeos en tareas muy cortas.
   useEffect(() => {
-    if (task?.stage === "finished") {
-      if (resultVisible) { setVisible(false); return; }
+    if (task?.stage === "finished" || task?.stage === "error") {
+      if (task.stage === "finished" && resultVisible) { setVisible(false); return; }
       const timer = window.setTimeout(() => setVisible(false), 5000);
       return () => window.clearTimeout(timer);
     }
@@ -1776,11 +1778,12 @@ function TaskBar({ onPrimary, canConvert, queueCount, queueBytes, docked, result
 
   const running = Boolean(visible && task && task.stage === "running");
   const finished = Boolean(visible && task?.stage === "finished" && !resultVisible);
+  const errored = Boolean(visible && !resultVisible && (task?.stage === "error" || (task?.stage === "finished" && failureCount > 0)));
   const percent = running && task ? Math.max(0, Math.min(100, task.percent)) : 0;
-  if (!running && !finished && queueCount === 0) return null;
+  if (!running && !finished && !errored && queueCount === 0) return null;
 
   return (
-    <div className={`transport-bar ${running ? "is-running" : ""} ${finished ? "is-finished" : ""} ${docked ? "is-docked" : ""}`} role="status" aria-live="polite">
+    <div className={`transport-bar ${running ? "is-running" : ""} ${finished ? "is-finished" : ""} ${errored ? "has-errors" : ""} ${docked ? "is-docked" : ""}`} role="status" aria-live="polite">
       <div className="transport-main">
         {running && task ? <>
           <div className="transport-run">
@@ -1793,6 +1796,9 @@ function TaskBar({ onPrimary, canConvert, queueCount, queueBytes, docked, result
           }}>
             <X size={14} /> {cancelling ? t("task.cancelling") : t("task.cancel")}
           </button>
+        </> : errored ? <>
+          <div className="transport-queue transport-finished"><X size={18} /><span>{failureCount > 0 ? t("convert.report.failed", { count: failureCount }, failureCount) : t("task.error")}</span></div>
+          <button className="button-secondary" onClick={onViewResults}>{t("task.view")}</button>
         </> : finished ? <>
           <div className="transport-queue transport-finished"><Check size={18} /><span>{t("task.done")}</span></div>
           <div className="transport-finished-actions">{outputPath && <button className="button-secondary" onClick={onOpenOutput}><FolderOpen size={15} />{t("convert.openOutput")}</button>}{canUndo && <button className="button-secondary" onClick={onUndo}><RotateCcw size={15} />{t("topbar.undo")}</button>}</div>
@@ -1803,6 +1809,24 @@ function TaskBar({ onPrimary, canConvert, queueCount, queueBytes, docked, result
       </div>
     </div>
   );
+}
+
+function SavingsPercent({ value }: { value: number }) {
+  const { formatNumber } = useI18n();
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const start = performance.now();
+    const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 560;
+    let frame = 0;
+    const tick = (now: number) => {
+      const progress = duration === 0 ? 1 : Math.min(1, (now - start) / duration);
+      setShown(value * progress);
+      if (progress < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+  return <strong>−{formatNumber(shown, { maximumFractionDigits: 1 })}%</strong>;
 }
 
 function StatCard({ label, value, count }: { label: string; value: string | number; count?: number }) {

@@ -53,6 +53,18 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [contextMenuEnabled, setContextMenuEnabled] = useState(false);
   const [contextMenuBusy, setContextMenuBusy] = useState(false);
+  const [activeSection, setActiveSection] = useState("settings-behavior");
+  useEffect(() => {
+    const root = document.querySelector(".page");
+    const sections = ["settings-behavior", "settings-maintenance"].map((id) => document.getElementById(id)).filter((item): item is HTMLElement => Boolean(item));
+    if (!root || sections.length === 0) return;
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.filter((entry) => entry.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+      if (visible[0]) setActiveSection(visible[0].target.id);
+    }, { root, rootMargin: "-110px 0px -65% 0px", threshold: 0 });
+    sections.forEach((section) => observer.observe(section));
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     if (!isTauri()) return;
     void invoke<AppSettings>("load_app_settings")
@@ -97,11 +109,6 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
 
   function update<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
     setSettings((current) => ({ ...current, [key]: value }));
-  }
-
-  function changeTheme(theme: string) {
-    update("theme", theme);
-    applyTheme(theme);
   }
 
   async function changeLanguage(language: string) {
@@ -187,22 +194,9 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
   return (
     <section className="settings-card">
       <nav className="settings-subnav" aria-label={t("settings.title")}>
-        <a href="#settings-appearance">{t("settings.theme")}</a>
-        <a href="#settings-behavior">{t("settings.behavior.title")}</a>
-        <a href="#settings-maintenance">{t("settings.maintenance.title")}</a>
+        <a className={activeSection === "settings-behavior" ? "active" : ""} aria-current={activeSection === "settings-behavior" ? "location" : undefined} href="#settings-behavior">{t("settings.behavior.title")}</a>
+        <a className={activeSection === "settings-maintenance" ? "active" : ""} aria-current={activeSection === "settings-maintenance" ? "location" : undefined} href="#settings-maintenance">{t("settings.maintenance.title")}</a>
       </nav>
-      <section id="settings-appearance" className="settings-group settings-appearance-group">
-        <div className="settings-section-heading">
-          <h3>{t("settings.theme")}</h3>
-        </div>
-        <div className="theme-settings" role="group" aria-label={t("settings.theme")}>
-          {(["dark", "light", "system"] as const).map((theme) => (
-            <button type="button" key={theme} className={settings.theme === theme ? "active" : ""} aria-pressed={settings.theme === theme} onClick={() => changeTheme(theme)}>
-              {t(`settings.theme.${theme}`)}
-            </button>
-          ))}
-        </div>
-      </section>
       <section id="settings-behavior" className="settings-group">
       <div className="settings-section-heading">
         <h3>{t("settings.behavior.title")}</h3>
