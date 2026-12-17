@@ -14,7 +14,7 @@
   --font-size-body: 15px;
   --accent-rgb: 255 106 61; --accent-soft: rgb(255 106 61 / .14); --accent-line: rgb(255 106 61 / .34); --accent-glow: rgb(255 106 61 / .2); --accent-strong: var(--accent-2);
   --bg-2: var(--surface-1); --surface: var(--surface-1); --text-soft: var(--text); --muted: var(--text-dim); --line-strong: rgb(255 244 230 / .14); --shadow: var(--shadow-1); --shadow-soft: var(--shadow-1);
-  --sidebar-w: 72px; --page-max: 1480px; --page-pad: 28px; --card-pad: 24px; --row-h: 58px;
+  --sidebar-w: 248px; --page-max: 1180px; --page-pad: 32px; --card-pad: 24px; --row-h: 58px; --transport-h: 64px;
 }
 :root[data-theme="light"] {
   color-scheme: light;

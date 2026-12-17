@@ -30,7 +30,6 @@ export function UpdateNotice({
     >
       <div className="update-notice-head">
         <div>
-          <span className="update-eyebrow">{t("update.eyebrow")}</span>
           <strong>{t("update.title", { version })}</strong>
         </div>
         <button className="update-close" onClick={onLater} aria-label={t("update.laterAria")}>

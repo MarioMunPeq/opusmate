@@ -1,9 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img" aria-label="OpusMate">
-  <rect width="256" height="256" rx="56" fill="#c7f36b"/>
-  <g stroke="#10130b" stroke-width="30" stroke-linecap="round">
-    <path d="M54 112v72"/>
-    <path d="M104 84v128"/>
-    <path d="M154 100v96"/>
-    <path d="M204 124v48"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="OpusMate">
+  <defs><linearGradient id="ember" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6a3d"/><stop offset="1" stop-color="#ffb347"/></linearGradient></defs>
+  <rect width="256" height="256" rx="56" fill="#171514"/><rect x="16" y="16" width="224" height="224" rx="48" fill="url(#ember)"/>
+  <g fill="none" stroke="#1a0e08" stroke-width="18" stroke-linecap="round"><path d="M72 112v48"/><path d="M112 84v104"/><path d="M152 100v72"/><path d="M192 120v32"/></g>
 </svg>

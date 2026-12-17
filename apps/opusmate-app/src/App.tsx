@@ -11,22 +11,25 @@ import {
   ChartNoAxesCombined,
   Disc3,
   FileAudio2,
+  FilePlus2,
   FolderOpen,
   Image,
   Library,
-  ListMusic,
   Power,
-  Pin,
+  Sun,
+  Moon,
+  Monitor,
+  PanelRight,
   RotateCcw,
   Search,
   Settings2,
   Shield,
   Tags,
-  Trash2,
   X,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PathField, SelectionPanel, type SelectionSummary } from "./components/SelectionControls";
+import { AccessibleSelect } from "./components/AccessibleSelect";
 import { FeatureWorkbench, type WorkbenchPalette } from "./components/FeatureWorkbench";
 import { SettingsPanel, type AppSettings } from "./components/SettingsPanel";
 import { UpdateNotice } from "./components/UpdateNotice";
@@ -141,24 +144,21 @@ interface QueueResult {
   outputBytes: number;
 }
 
-const sections: { id: Section; labelKey: string; descriptionKey: string; icon: typeof AudioLines }[] = [
-  { id: "convert", labelKey: "nav.convert", descriptionKey: "section.convert", icon: AudioLines },
-  { id: "compare", labelKey: "nav.compare", descriptionKey: "section.compare", icon: ChartNoAxesCombined },
-  { id: "library", labelKey: "nav.library", descriptionKey: "section.library", icon: Library },
-  { id: "watermarks", labelKey: "nav.watermarks", descriptionKey: "section.watermarks", icon: Shield },
-  { id: "metadata", labelKey: "nav.metadata", descriptionKey: "section.metadata", icon: Tags },
-  { id: "covers", labelKey: "nav.covers", descriptionKey: "section.covers", icon: Image },
-  { id: "duplicates", labelKey: "nav.duplicates", descriptionKey: "section.duplicates", icon: Disc3 },
-  { id: "settings", labelKey: "nav.settings", descriptionKey: "section.settings", icon: Settings2 },
+const sections: { id: Section; labelKey: string; icon: typeof AudioLines }[] = [
+  { id: "convert", labelKey: "nav.convert", icon: AudioLines },
+  { id: "compare", labelKey: "nav.compare", icon: ChartNoAxesCombined },
+  { id: "library", labelKey: "nav.library", icon: Library },
+  { id: "watermarks", labelKey: "nav.watermarks", icon: Shield },
+  { id: "metadata", labelKey: "nav.metadata", icon: Tags },
+  { id: "covers", labelKey: "nav.covers", icon: Image },
+  { id: "duplicates", labelKey: "nav.duplicates", icon: Disc3 },
+  { id: "settings", labelKey: "nav.settings", icon: Settings2 },
 ];
 
 const sectionLabels = Object.fromEntries(sections.map(({ id, labelKey }) => [id, labelKey])) as Record<
   Section,
   string
 >;
-const sectionDescriptions = Object.fromEntries(
-  sections.map(({ id, descriptionKey }) => [id, descriptionKey]),
-) as Record<Section, string>;
 const workSections = sections.filter(({ id }) => ["convert", "compare", "library"].includes(id));
 const toolSections = sections.filter(({ id }) => ["watermarks", "metadata", "covers", "duplicates"].includes(id));
 
@@ -244,8 +244,10 @@ async function sendTaskNotification(title: string, body: string) {
 function App() {
   const { t, translateMessage, formatNumber, formatBytes, locale, setPreference } = useI18n();
   const [section, setSection] = useState<Section>("library");
-  const [railPinned, setRailPinned] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth >= 1280);
+  const [indicatorY, setIndicatorY] = useState(0);
+  const [windowVisible, setWindowVisible] = useState(() => document.visibilityState === "visible");
+  const sidebarRef = useRef<HTMLElement>(null);
   const [inspectorTarget, setInspectorTarget] = useState<HTMLDivElement | null>(null);
   const [folder, setFolder] = useState("");
   const [search, setSearch] = useState("");
@@ -351,6 +353,29 @@ function App() {
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, [appSettings?.theme]);
+
+  useLayoutEffect(() => {
+    const sidebar = sidebarRef.current;
+    if (!sidebar) return;
+    const measure = () => {
+      const active = sidebar.querySelector<HTMLElement>(".nav-item.active");
+      if (!active) return;
+      const sidebarBounds = sidebar.getBoundingClientRect();
+      const activeBounds = active.getBoundingClientRect();
+      setIndicatorY(activeBounds.top - sidebarBounds.top + (activeBounds.height - 28) / 2);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(sidebar);
+    window.addEventListener("resize", measure);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
+  }, [section]);
+
+  useEffect(() => {
+    const updateVisibility = () => setWindowVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", updateVisibility);
+    return () => document.removeEventListener("visibilitychange", updateVisibility);
+  }, []);
 
   const selectedTrackSet = useMemo(() => new Set(selectedTrackPaths), [selectedTrackPaths]);
 
@@ -617,6 +642,7 @@ function App() {
         setCommandIndex(0);
       } else if (event.key === "Escape") {
         setCommandOpen(false);
+        setInspectorOpen(false);
       } else if ((event.ctrlKey || event.metaKey) && event.key === ",") {
         event.preventDefault();
         setSection("settings");
@@ -1166,11 +1192,6 @@ function App() {
       ? t("library.selectedSuffix", { count: selectedTrackPaths.length }, selectedTrackPaths.length)
       : ""
   }`;
-  const queueText = selection.paths.length
-    ? t("convert.queue", { count: selection.paths.length }, selection.paths.length)
-    : convertSources.length
-      ? t("convert.queue", { count: convertSources.length }, convertSources.length)
-      : t("convert.queueEmpty");
   const shellTheme = appSettings?.theme ?? document.documentElement.dataset.themePreference ?? "system";
 
   function changeShellTheme(theme: string) {
@@ -1186,18 +1207,19 @@ function App() {
   }
 
   return (
-    <main className="app-shell">
-      <aside className={`sidebar ${railPinned ? "is-pinned" : ""}`}>
+    <main className={`app-shell ${convertSources.length > 0 || activeJob ? "has-transport" : ""}`} data-window-visible={windowVisible}>
+      <aside className="sidebar" ref={sidebarRef}>
+        <span className="active-rail-indicator" style={{ transform: `translateY(${indicatorY}px)` }} aria-hidden="true" />
         <div className="brand">
           <div className="brand-mark"><AudioLines size={21} /></div>
-          <div><strong>{t("app.brand")}</strong><small>{t("app.tagline")}</small></div>
+          <div><strong>{t("app.brand")}</strong></div>
         </div>
         <nav aria-label={t("nav.aria")}>
           <div className="nav-group">
             <div className="side-label">{t("nav.group.work")}</div>
             {workSections.map(({ id, icon: Icon }) => (
               <button className={`nav-item ${section === id ? "active" : ""}`} key={id} onClick={() => setSection(id)} title={t(sectionLabels[id])} aria-current={section === id ? "page" : undefined}>
-                <Icon size={18} strokeWidth={1.8} /><span>{t(sectionLabels[id])}</span>
+                <Icon size={20} strokeWidth={1.75} /><span>{t(sectionLabels[id])}</span>
                 {id === "library" && stats?.total ? <span className="nav-count">{formatNumber(stats.total)}</span> : null}
               </button>
             ))}
@@ -1206,58 +1228,29 @@ function App() {
             <div className="side-label">{t("nav.group.tools")}</div>
             {toolSections.map(({ id, icon: Icon }) => (
               <button className={`nav-item ${section === id ? "active" : ""}`} key={id} onClick={() => setSection(id)} title={t(sectionLabels[id])} aria-current={section === id ? "page" : undefined}>
-                <Icon size={18} strokeWidth={1.8} /><span>{t(sectionLabels[id])}</span>
+                <Icon size={20} strokeWidth={1.75} /><span>{t(sectionLabels[id])}</span>
               </button>
             ))}
           </div>
         </nav>
         <div className="sidebar-bottom">
           <button className={`nav-item ${section === "settings" ? "active" : ""}`} onClick={() => setSection("settings")} title={t("nav.settings")} aria-current={section === "settings" ? "page" : undefined}>
-            <Settings2 size={18} strokeWidth={1.8} /><span>{t("nav.settings")}</span>
+            <Settings2 size={20} strokeWidth={1.75} /><span>{t("nav.settings")}</span>
           </button>
-          <button className="rail-pin" onClick={() => setRailPinned((pinned) => !pinned)} aria-label={t(railPinned ? "nav.unpin" : "nav.pin")} aria-pressed={railPinned}>
-            <Pin size={16} /><span>{t(railPinned ? "nav.unpin" : "nav.pin")}</span>
-          </button>
-          <div className="storage-label">
-            <span>{t("app.collection")}</span>
-            <span>{t("app.tracks", { count: stats?.total ?? 0 }, stats?.total ?? 0)}</span>
-          </div>
-          <div className="storage-track"><i style={{ width: stats && stats.total > 0 ? "100%" : "4%" }} /></div>
-          <div className="sidebar-foot">
-            <ListMusic size={15} />
-            {stats && stats.total > 0 ? formatBytes(stats.total_bytes) : t("app.localLibrary")}
-          </div>
         </div>
       </aside>
 
       <section className="workspace">
         <header className="topbar">
-          <div className="breadcrumbs">OpusMate <span>/</span> {t(sectionLabels[section])}</div>
+          <button className="command-shortcut command-trigger" onClick={() => { setCommandQuery(""); setCommandIndex(0); setCommandOpen(true); }}><Search size={16} /><span>{t("command.placeholder")}</span><kbd>Ctrl K</kbd></button>
           <div className="topbar-actions">
-            {undoAvailable && (
-              <button
-                className="command-shortcut"
-                onClick={() => void undoLastOperation()}
-                title={t("topbar.undoTitle")}
-              >
-                <RotateCcw size={13} /> {t("topbar.undo")}
-              </button>
-            )}
-            <button className="command-shortcut" onClick={() => { setCommandQuery(""); setCommandIndex(0); setCommandOpen(true); }}>Ctrl K</button>
-            <label className="theme-switch">
-              <span className="sr-only">{t("settings.theme")}</span>
-              <select value={shellTheme} onChange={(event) => changeShellTheme(event.target.value)} aria-label={t("settings.theme")}>
-                <option value="dark">{t("settings.theme.dark")}</option>
-                <option value="light">{t("settings.theme.light")}</option>
-                <option value="system">{t("settings.theme.system")}</option>
-              </select>
-            </label>
-            <button className={`inspector-toggle ${inspectorOpen ? "active" : ""}`} onClick={() => setInspectorOpen((open) => !open)} aria-label={t("nav.inspector")} aria-pressed={inspectorOpen}>
-              <Settings2 size={17} />
+            <div className="theme-switch" role="group" aria-label={t("settings.theme")}>
+              {([ ["light", Sun], ["dark", Moon], ["system", Monitor] ] as const).map(([theme, ThemeIcon]) => <button key={theme} className={shellTheme === theme ? "active" : ""} onClick={() => changeShellTheme(theme)} title={t(`settings.theme.${theme}`)} aria-label={t(`settings.theme.${theme}`)} aria-pressed={shellTheme === theme}><ThemeIcon size={17} /></button>)}
+            </div>
+            {convertSources.length > 0 && <span className="selection-badge"><FileAudio2 size={15} /> {t("topbar.files", { count: convertSources.length }, convertSources.length)}</span>}
+            <button className={`inspector-toggle ${inspectorOpen ? "active" : ""}`} onClick={() => setInspectorOpen((open) => !open)} aria-label={t("nav.inspector")} aria-pressed={inspectorOpen} title={t("nav.inspector")}>
+              <PanelRight size={18} />
             </button>
-            <span className="selection-badge">
-              <FileAudio2 size={15} /> {t("topbar.files", { count: selection.valid_files }, selection.valid_files)}
-            </span>
           </div>
         </header>
 
@@ -1267,10 +1260,10 @@ function App() {
             key={section}
           >
             <div className="page-heading">
-              <div>
-                <div className="eyebrow">{t("app.eyebrow")}</div>
-                <h1>{t(sectionLabels[section])}</h1>
-                <p className="subtitle">{t(sectionDescriptions[section])}</p>
+              <h1>{t(sectionLabels[section])}</h1>
+              <div className="page-heading-actions">
+                {undoAvailable && <button className="button-secondary" onClick={() => void undoLastOperation()} title={t("topbar.undoTitle")}><RotateCcw size={15} />{t("topbar.undo")}</button>}
+                {section === "convert" && convertSources.length === 0 && <button className="button-primary" onClick={() => void chooseFiles(true)}><FilePlus2 size={16} />{t("selection.chooseFiles")}</button>}
               </div>
             </div>
 
@@ -1280,6 +1273,7 @@ function App() {
                 recentFolders={recentFolders}
                 busy={selectionBusy}
                 variant={section === "convert" ? "convert" : "default"}
+                dragging={dragging}
                 onChooseFiles={() => void chooseFiles(true)}
                 onChooseFolder={() => void chooseFolder("source")}
                 onSelectRecent={(path) => void selectRecent(path)}
@@ -1290,11 +1284,6 @@ function App() {
             {section === "library" ? (
               <>
                 <div className="library-import">
-                  <div className="scan-icon"><Library size={19} /></div>
-                  <div className="scan-copy">
-                    <strong>{t("library.addTitle")}</strong>
-                    <span>{t("library.addSubtitle")}</span>
-                  </div>
                   <PathField
                     label={t("library.folderLabel")}
                     value={folder}
@@ -1314,23 +1303,22 @@ function App() {
                 <div className="stats-grid">
                   <StatCard
                     label={t("stat.tracks")}
-                    value={stats && stats.total > 0 ? formatNumber(stats.total) : "—"}
-                    meta={t("stat.tracksMeta")}
+                    value={stats && stats.total > 0 ? stats.total : "—"}
+                    count={stats && stats.total > 0 ? stats.total : undefined}
                   />
                   <StatCard
                     label={t("stat.converted")}
-                    value={stats && stats.total > 0 ? formatNumber(stats.converted) : "—"}
-                    meta={t("stat.convertedMeta")}
+                    value={stats && stats.total > 0 ? stats.converted : "—"}
+                    count={stats && stats.total > 0 ? stats.converted : undefined}
                   />
                   <StatCard
                     label={t("stat.pending")}
-                    value={stats && stats.total > 0 ? formatNumber(stats.pending) : "—"}
-                    meta={t("stat.pendingMeta")}
+                    value={stats && stats.total > 0 ? stats.pending : "—"}
+                    count={stats && stats.total > 0 ? stats.pending : undefined}
                   />
                   <StatCard
                     label={t("stat.size")}
                     value={stats && stats.total > 0 ? formatBytes(stats.total_bytes) : "—"}
-                    meta={t("stat.sizeMeta")}
                   />
                 </div>
 
@@ -1342,19 +1330,21 @@ function App() {
                     </div>
                     <label className="library-filter">
                       {t("library.filter")}
-                      <select
+                      <AccessibleSelect
                         value={libraryFilter}
-                        onChange={(event) => {
-                          setLibraryFilter(event.target.value);
+                        onChange={(value) => {
+                          setLibraryFilter(value);
                           resetLibraryScroll();
                         }}
-                      >
-                        <option value="all">{t("library.filter.all")}</option>
-                        <option value="cover">{t("library.filter.cover")}</option>
-                        <option value="no-cover">{t("library.filter.noCover")}</option>
-                        <option value="warning">{t("library.filter.warning")}</option>
-                        <option value="converted">{t("library.filter.converted")}</option>
-                      </select>
+                        ariaLabel={t("library.filter")}
+                        options={[
+                          { value: "all", label: t("library.filter.all") },
+                          { value: "cover", label: t("library.filter.cover") },
+                          { value: "no-cover", label: t("library.filter.noCover") },
+                          { value: "warning", label: t("library.filter.warning") },
+                          { value: "converted", label: t("library.filter.converted") },
+                        ]}
+                      />
                     </label>
                     <label className="search-box">
                       <Search size={16} />
@@ -1472,14 +1462,8 @@ function App() {
                   <details className="advanced-options">
                     <summary>{t("convert.advanced")}</summary>
                     <div className="advanced-content">
-                      <label>{t("convert.format")}<select value={convertFormat} onChange={(event) => setConvertFormat(event.target.value)}>
-                        <option value="opus">Opus</option><option value="mp3">MP3</option><option value="aac">AAC</option><option value="flac">FLAC</option>
-                      </select></label>
-                      <label>{t("convert.quality")}<select value={bitrate} onChange={(event) => setBitrate(event.target.value)}>
-                        <option value="auto">{t("convert.qualityAuto")}</option>
-                        {[64, 96, 128, 160, 192, 256].map((rate) => <option key={rate} value={rate}>{rate} kbps</option>)}
-                        <option value="custom">{t("convert.qualityCustom")}</option>
-                      </select></label>
+                      <label>{t("convert.format")}<AccessibleSelect value={convertFormat} onChange={setConvertFormat} ariaLabel={t("convert.format")} options={["opus", "mp3", "aac", "flac"].map((value) => ({ value, label: value.toUpperCase() }))} /></label>
+                      <label>{t("convert.quality")}<AccessibleSelect value={bitrate} onChange={setBitrate} ariaLabel={t("convert.quality")} options={[{ value: "auto", label: t("convert.qualityAuto") }, ...[64, 96, 128, 160, 192, 256].map((rate) => ({ value: String(rate), label: `${rate} kbps` })), { value: "custom", label: t("convert.qualityCustom") }]} /></label>
                       {bitrate === "custom" && <label>{t("convert.customBitrate")}<input type="number" min={64} max={256} value={customBitrate} onChange={(event) => setCustomBitrate(Number(event.target.value))} /></label>}
                       <label className="field-check"><input type="checkbox" checked={convertNormalize} disabled={convertFormat !== "opus"} onChange={(event) => setConvertNormalize(event.target.checked)} />{t("convert.normalize")}{convertFormat !== "opus" ? t("convert.opusOnly") : ""}</label>
                       <label>{t("convert.lufs")}<input type="number" min={-30} max={-5} step={1} value={convertLufs} disabled={!convertNormalize || convertFormat !== "opus"} onChange={(event) => setConvertLufs(Number(event.target.value))} /></label>
@@ -1489,13 +1473,12 @@ function App() {
                     </div>
                   </details>
                   <div className="inspector-divider" />
-                  <label className="output-mode">{t("convert.outputMode")}<select value={sameFolder ? "adjacent" : "custom"} onChange={(event) => {
-                    const nextSameFolder = event.target.value === "adjacent";
+                  <label className="output-mode">{t("convert.outputMode")}<AccessibleSelect value={sameFolder ? "adjacent" : "custom"} onChange={(value) => {
+                    const nextSameFolder = value === "adjacent";
                     setSameFolder(nextSameFolder);
                     localStorage.setItem(sameFolderStorageKey, String(nextSameFolder));
-                  }}>
-                    <option value="adjacent">{t("convert.outputAdjacent")}</option><option value="custom">{t("convert.outputCustom")}</option>
-                  </select></label>
+                  }} ariaLabel={t("convert.outputMode")} options={[{ value: "adjacent", label: t("convert.outputAdjacent") }, { value: "custom", label: t("convert.outputCustom") }]} />
+                    </label>
                   {!sameFolder && <PathField label={t("convert.outputFolderLabel")} value={outputFolder} placeholder={t("convert.outputFolderPlaceholder")} validation={pathValidation.output} picker="folder" onChange={(value) => {
                     setOutputFolder(value);
                     localStorage.setItem(outputStorageKey, value);
@@ -1510,14 +1493,6 @@ function App() {
                       : t("convert.opusHintMany", { count: opusSourceCount }, opusSourceCount)}
                   </p>
                 )}
-                <div className="convert-footer">
-                  <span>{queueText} {t("convert.queueRemember")}</span>
-                  {activeJob && (
-                    <button className="button-secondary" onClick={() => void cancelConversion()}>
-                      <Trash2 size={15} /> {t("convert.cancel")}
-                    </button>
-                  )}
-                </div>
                 {conversionReport && (
                   <div className={`conversion-report ${conversionReport.failed > 0 ? "has-errors" : conversionReport.converted > 0 ? "" : "is-info"}`} role="status">
                     <div className="conversion-report-head">
@@ -1596,18 +1571,17 @@ function App() {
             )}
           </div>
         </div>
+        {inspectorOpen && window.innerWidth < 1280 && section !== "settings" && <button className="inspector-backdrop" aria-label={t("nav.inspector")} onClick={() => setInspectorOpen(false)} />}
         <aside className="inspector" aria-label={t("inspector.title")} aria-hidden={!inspectorOpen}>
           <div className="inspector-heading">
-            <div><span className="eyebrow">{t("inspector.title")}</span><h2>{t(sectionLabels[section])}</h2></div>
-            <button className="icon-button" onClick={() => setInspectorOpen(false)} aria-label={t("nav.inspector")}><X size={16} /></button>
+            <button className="icon-button" onClick={() => setInspectorOpen(false)} aria-label={t("nav.inspector")} title={t("nav.inspector")}><PanelRight size={16} /></button>
           </div>
-          <p className="inspector-description">{t(sectionDescriptions[section])}</p>
           <div className="inspector-content" ref={setInspectorTarget} />
         </aside>
         </div>
       </section>
 
-      <TaskBar onPrimary={() => void convert()} canConvert={convertSources.length > 0 && !activeJob} />
+      <TaskBar onPrimary={() => void convert()} canConvert={convertSources.length > 0 && !activeJob} queueCount={convertSources.length} queueBytes={selection.total_bytes} docked={inspectorOpen && section !== "settings" && window.innerWidth >= 1280} />
 
       {shutdownSeconds !== null && (
         <div className="shutdown-banner" role="status">
@@ -1629,16 +1603,6 @@ function App() {
             onInstall={() => void installUpdate()}
             onLater={() => setUpdateVisible(false)}
           />
-      )}
-
-      {dragging && (
-        <div className="drag-overlay">
-          <div className="drag-card">
-            <FileAudio2 size={28} />
-            <strong>{t("selection.dragTitle")}</strong>
-            <span>{t("selection.dragSubtitle")}</span>
-          </div>
-        </div>
       )}
 
       {commandOpen && (
@@ -1684,7 +1648,6 @@ function App() {
           <div className="guide-overlay">
             <section className="guide-card">
               <div className="guide-icon"><AudioLines size={22} /></div>
-              <div className="eyebrow">{t("guide.eyebrow")}</div>
               <h2>{t("guide.title")}</h2>
               <ol>
                 <li><strong>{t("guide.addLabel")}</strong> {t("guide.addText")}</li>
@@ -1772,7 +1735,7 @@ const TrackRow = memo(function TrackRow({
   );
 });
 
-function TaskBar({ onPrimary, canConvert }: { onPrimary: () => void; canConvert: boolean }) {
+function TaskBar({ onPrimary, canConvert, queueCount, queueBytes, docked }: { onPrimary: () => void; canConvert: boolean; queueCount: number; queueBytes: number; docked: boolean }) {
   const { t, formatNumber, formatBytes, formatDuration } = useI18n();
   const [task, setTask] = useState<TaskEvent | null>(null);
   const [visible, setVisible] = useState(false);
@@ -1816,38 +1779,53 @@ function TaskBar({ onPrimary, canConvert }: { onPrimary: () => void; canConvert:
 
   const running = Boolean(visible && task && task.stage === "running");
   const percent = running && task ? Math.max(0, Math.min(100, task.percent)) : 0;
-  const taskName = running && task ? t(task.task) : t("transport.ready");
+  if (!running && queueCount === 0) return null;
 
   return (
-    <div className={`transport-bar ${running ? "is-running" : ""}`} role="status" aria-live="polite">
+    <div className={`transport-bar ${running ? "is-running" : ""} ${docked ? "is-docked" : ""}`} role="status" aria-live="polite">
       <div className="transport-main">
-        <div className="transport-job"><AudioLines size={17} /><strong>{taskName}</strong></div>
-        <div className="transport-metrics">
-          {running && task ? <span>{formatNumber(task.done)} / {formatNumber(task.total)} · {formatNumber(Math.round(percent))}%</span> : <span>OpusMate</span>}
-          {running && task ? <span>{task.speedPerSecond > 0 ? `${formatBytes(task.speedPerSecond)}/s` : "—"}</span> : null}
-          {running && task ? <span>{task.etaSeconds !== null ? t("task.remaining", { duration: formatDuration(task.etaSeconds) }) : t("task.calculating")}</span> : null}
-        </div>
-        <button className="button-primary transport-primary" onClick={onPrimary} disabled={!canConvert || running} aria-busy={running}>
-          {running ? t("convert.converting") : t("convert.start")}
-        </button>
-        {running && task ? (
+        {running && task ? <>
+          <div className="transport-run">
+            <div className="transport-track" role="progressbar" aria-label={t("task.progress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><i style={{ width: `${percent}%` }} /></div>
+            <span>{formatNumber(task.done)} / {formatNumber(task.total)}</span>
+            <span>{task.etaSeconds !== null ? t("task.remaining", { duration: formatDuration(task.etaSeconds) }) : t("task.calculating")}</span>
+          </div>
           <button className="button-secondary transport-cancel" disabled={cancelling} onClick={() => {
             setCancelling(true);
             void invoke("cancel_operation", { jobId: task.jobId }).catch(() => setCancelling(false));
           }}>
             <X size={14} /> {cancelling ? t("task.cancelling") : t("task.cancel")}
           </button>
-        ) : null}
-      </div>
-      <div className="transport-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-        <i style={{ width: `${percent}%` }} />
+        </> : <>
+          <div className="transport-queue"><FileAudio2 size={17} />{t("topbar.files", { count: queueCount }, queueCount)}{queueBytes > 0 ? ` · ${formatBytes(queueBytes)}` : ""}</div>
+          <button className="button-primary transport-primary" onClick={onPrimary} disabled={!canConvert} aria-busy={!canConvert} title={!canConvert ? t("convert.converting") : undefined}>{t("convert.start")}</button>
+        </>}
       </div>
     </div>
   );
 }
 
-function StatCard({ label, value, meta }: { label: string; value: string | number; meta: string }) {
-  return <article className="stat-card"><span>{label}</span><strong>{value}</strong><small>{meta}</small></article>;
+function StatCard({ label, value, count }: { label: string; value: string | number; count?: number }) {
+  const { formatNumber } = useI18n();
+  const [shownCount, setShownCount] = useState<number | null>(0);
+  const currentCount = useRef(0);
+  useEffect(() => {
+    if (count === undefined) { currentCount.current = 0; setShownCount(null); return; }
+    const from = currentCount.current;
+    const started = performance.now();
+    const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 480;
+    let frame = 0;
+    const tick = (now: number) => {
+      const progress = duration === 0 ? 1 : Math.min(1, (now - started) / duration);
+      const next = Math.round(from + (count - from) * progress);
+      currentCount.current = next;
+      setShownCount(next);
+      if (progress < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [count]);
+  return <article className="stat-card"><span>{label}</span><strong>{count === undefined ? value : formatNumber(shownCount ?? count)}</strong></article>;
 }
 
 export default App;

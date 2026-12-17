@@ -5,6 +5,7 @@ import { Check, ChevronDown, FolderOpen, RotateCcw, WandSparkles } from "lucide-
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { isMessage, useI18n, type I18nValue, type Message } from "../i18n";
 import type { AppSettings } from "./SettingsPanel";
+import { AccessibleSelect } from "./AccessibleSelect";
 
 type SectionName = "compare" | "library" | "watermarks" | "metadata" | "covers" | "duplicates";
 type OptionValue = string | boolean | number | string[];
@@ -366,9 +367,7 @@ export function FeatureWorkbench({ section, paths, settings, inspectorTarget, pa
     <div className="workbench-controls">
       <label className="tool-select">
         <span>{t("workbench.tool")}</span>
-        <select value={operation} onChange={(event) => { setOperation(event.target.value); setAnalysis(null); setUndoAvailable(false); }}>
-          {operations[section].map((item) => <option key={item.id} value={item.id}>{t(item.labelKey)}</option>)}
-        </select>
+        <AccessibleSelect value={operation} ariaLabel={t("workbench.tool")} onChange={(value) => { setOperation(value); setAnalysis(null); setUndoAvailable(false); }} options={operations[section].map((item) => ({ value: item.id, label: t(item.labelKey) }))} />
         <ChevronDown size={15} aria-hidden="true" />
       </label>
       {renderOptions(operation, options, setOption, pickPath, pickOutput, paths, t)}
@@ -380,18 +379,14 @@ export function FeatureWorkbench({ section, paths, settings, inspectorTarget, pa
 
   return (
     <section className="workbench-card">
-      <div className="workbench-heading">
-        <div>
-          <div className="eyebrow">{t("workbench.eyebrow")}</div>
-          <h2>{t(operationLabel)}</h2>
-          <p>{t("workbench.description")}</p>
-        </div>
+      {(section === "compare" || undoAvailable) && <div className={`workbench-heading ${section !== "compare" ? "workbench-heading-actions-only" : ""}`}>
+        {section === "compare" && <h2>{t(operationLabel)}</h2>}
         {undoAvailable && (
           <button className="button-secondary" onClick={() => void undo()} disabled={busy}>
             <RotateCcw size={15} /> {t("workbench.undo")}
           </button>
         )}
-      </div>
+      </div>}
 
       {inspectorTarget ? createPortal(controls, inspectorTarget) : controls}
 
@@ -419,6 +414,7 @@ export function FeatureWorkbench({ section, paths, settings, inspectorTarget, pa
                   {busy ? t("workbench.applying") : t("workbench.apply", { count: selectedCount }, selectedCount)}
                 </button>
               )}
+              {canApply && <small className="apply-safety-note">{t("workbench.description")}</small>}
             </div>
           </div>
           {operation === "compare" && analysis.detail ? <ComparisonSummary detail={analysis.detail} /> : null}
@@ -541,9 +537,7 @@ function renderOptions(
     case "metadata-edit":
       return (
         <>
-          <select aria-label={t("workbench.option.field")} value={String(options.field || "artist")} onChange={(event) => setOption("field", event.target.value)}>
-            {fieldOptions.map(([value, labelKey]) => <option key={value} value={value}>{t(labelKey)}</option>)}
-          </select>
+          <AccessibleSelect ariaLabel={t("workbench.option.field")} value={String(options.field || "artist")} onChange={(value) => setOption("field", value)} options={fieldOptions.map(([value, labelKey]) => ({ value, label: t(labelKey) }))} />
           <TextInput label={t("workbench.option.newValue")} value={String(options.value || "")} onChange={(value) => setOption("value", value)} />
         </>
       );
@@ -552,13 +546,7 @@ function renderOptions(
         <>
           <label className="option-field">
             <span>{t("workbench.option.compareBy")}</span>
-            <select value={String(options.mode)} onChange={(event) => setOption("mode", event.target.value)}>
-              <option value="hash">{t("workbench.option.hash")}</option>
-              <option value="tags">{t("workbench.option.tags")}</option>
-              <option value="name">{t("workbench.option.name")}</option>
-              <option value="duration">{t("workbench.option.duration")}</option>
-              <option value="fingerprint">{t("workbench.option.fingerprint")}</option>
-            </select>
+            <AccessibleSelect value={String(options.mode)} ariaLabel={t("workbench.option.compareBy")} onChange={(value) => setOption("mode", value)} options={["hash", "tags", "name", "duration", "fingerprint"].map((value) => ({ value, label: t(`workbench.option.${value}`) }))} />
           </label>
           <PathInput label={t("workbench.option.recoverableFolder")} value={String(options.destination)} onChange={(value) => setOption("destination", value)} onPick={() => void pickPath("destination", undefined, true)} />
         </>
@@ -608,16 +596,8 @@ function renderOptions(
     case "convert":
       return (
         <>
-          <select aria-label={t("workbench.option.format")} value={String(options.format)} onChange={(event) => setOption("format", event.target.value)}>
-            <option value="opus">Opus</option>
-            <option value="mp3">MP3</option>
-            <option value="aac">AAC</option>
-            <option value="flac">FLAC</option>
-          </select>
-          <select aria-label={t("workbench.option.quality")} value={String(options.quality)} onChange={(event) => setOption("quality", event.target.value)}>
-            <option value="auto">{t("workbench.option.auto")}</option>
-            {[64, 96, 128, 160, 192, 256].map((value) => <option key={value} value={value}>{value} kbps</option>)}
-          </select>
+          <AccessibleSelect ariaLabel={t("workbench.option.format")} value={String(options.format)} onChange={(value) => setOption("format", value)} options={["opus", "mp3", "aac", "flac"].map((value) => ({ value, label: value.toUpperCase() }))} />
+          <AccessibleSelect ariaLabel={t("workbench.option.quality")} value={String(options.quality)} onChange={(value) => setOption("quality", value)} options={[{ value: "auto", label: t("workbench.option.auto") }, ...[64, 96, 128, 160, 192, 256].map((value) => ({ value: String(value), label: `${value} kbps` }))]} />
           <PathInput label={t("workbench.option.output")} value={String(options.outputDirectory)} onChange={(value) => setOption("outputDirectory", value)} onPick={() => void pickPath("outputDirectory", undefined, true)} />
         </>
       );
@@ -633,10 +613,7 @@ function renderOptions(
     case "report":
       return (
         <>
-          <select aria-label={t("workbench.option.format")} value={String(options.format)} onChange={(event) => setOption("format", event.target.value)}>
-            <option value="json">JSON</option>
-            <option value="csv">CSV</option>
-          </select>
+          <AccessibleSelect ariaLabel={t("workbench.option.format")} value={String(options.format)} onChange={(value) => setOption("format", value)} options={[{ value: "json", label: "JSON" }, { value: "csv", label: "CSV" }]} />
           <PathInput label={t("workbench.option.saveReport")} value={String(options.output || "")} onChange={(value) => setOption("output", value)} onPick={() => void pickOutput("output", String(options.format) === "csv" ? "csv" : "json", t("workbench.option.report"))} />
         </>
       );
@@ -649,9 +626,7 @@ function PathSelect({ label, value, paths, onChange }: { label: string; value: s
   return (
     <label className="option-field">
       <span>{label}</span>
-      <select value={value} onChange={(event) => onChange(event.target.value)}>
-        {paths.map((path) => <option key={path} value={path}>{path.split(/[\\/]/).pop()}</option>)}
-      </select>
+      <AccessibleSelect value={value} ariaLabel={label} onChange={onChange} options={paths.map((path) => ({ value: path, label: path.split(/[\\/]/).pop() || path }))} />
     </label>
   );
 }

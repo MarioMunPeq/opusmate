@@ -1,6 +1,7 @@
 import { FileAudio2, FilePlus2, FolderOpen, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
+import { AccessibleSelect } from "./AccessibleSelect";
 
 export interface SelectionSummary {
   paths: string[];
@@ -33,6 +34,7 @@ interface SelectionPanelProps {
   onSelectRecent: (path: string) => void;
   onClear: () => void;
   variant?: "default" | "convert";
+  dragging?: boolean;
 }
 
 export function PathField({
@@ -91,6 +93,7 @@ export function SelectionPanel({
   onSelectRecent,
   onClear,
   variant = "default",
+  dragging = false,
 }: SelectionPanelProps) {
   const { t, formatBytes, formatNumber } = useI18n();
   const waveformRef = useRef<HTMLSpanElement>(null);
@@ -116,35 +119,11 @@ export function SelectionPanel({
 
   return (
     <section className={`selection-panel ${variant === "convert" ? "selection-panel-convert" : ""}`} aria-label={t("selection.sharedFiles")}>
-      <div className={`drop-zone ${summary.paths.length ? "has-files" : ""}`} onClick={onChooseFiles} aria-label={t("selection.dropZone")}>
+      <div className={`drop-zone ${summary.paths.length ? "has-files" : ""} ${dragging ? "is-dragging" : ""}`} onClick={onChooseFiles} aria-label={t("selection.dropZone")}>
         <button type="button" className="drop-target" onClick={(event) => { event.stopPropagation(); onChooseFiles(); }}>
           <div className="drop-icon"><FileAudio2 size={19} /></div>
           <div className="drop-copy">
-            <strong>
-              {summary.valid_files
-                ? t("selection.files", { count: summary.valid_files }, summary.valid_files)
-                : t("selection.addMusic")}
-            </strong>
-            <span>
-              {summary.valid_files
-                ? t(
-                    "selection.ignored",
-                    {
-                      size: formatBytes(summary.total_bytes),
-                      count: formatNumber(summary.ignored_files),
-                    },
-                    summary.ignored_files,
-                  )
-                : t("selection.dropHint")}
-            </span>
-            {summary.paths.length > 0 && (
-              <span className="selection-preview">
-                {summary.paths.slice(0, 3).map((path) => path.split(/[\\/]/).pop()).join(" · ")}
-                {summary.paths.length > 3
-                  ? t("selection.more", { count: summary.paths.length - 3 }, summary.paths.length - 3)
-                  : ""}
-              </span>
-            )}
+            <strong>{summary.paths.length ? t("selection.addMore") : t("selection.dropShort")}</strong>
           </div>
           {variant === "convert" && summary.paths.length === 0 && (
             <span className={`idle-waveform ${waveformActive ? "is-active" : ""}`} ref={waveformRef} aria-hidden="true">
@@ -152,6 +131,7 @@ export function SelectionPanel({
             </span>
           )}
         </button>
+        <div className="drop-actions">
         <button
           type="button"
           className={variant === "convert" ? "button-primary" : "button-secondary"}
@@ -187,6 +167,7 @@ export function SelectionPanel({
             <X size={15} />
           </button>
         )}
+        </div>
       </div>
       {variant === "convert" && summary.paths.length > 0 && (
         <div className="convert-file-list" aria-label={t("selection.files", { count: summary.paths.length }, summary.paths.length)}>
@@ -205,30 +186,15 @@ export function SelectionPanel({
           {summary.paths.length > 6 && <div className="convert-file-more">{t("selection.more", { count: summary.paths.length - 6 }, summary.paths.length - 6)}</div>}
         </div>
       )}
-      <div className="selection-meta">
-        <span>
-          {summary.paths.length > 0
-            ? t("selection.available", { count: summary.paths.length }, summary.paths.length)
-            : t("selection.availableEmpty")}
-        </span>
+      {variant !== "convert" && <div className="selection-meta">
+        {summary.ignored_files > 0 && <span>{t("selection.ignored", { size: formatBytes(summary.total_bytes), count: formatNumber(summary.ignored_files) }, summary.ignored_files)}</span>}
         {recentFolders.length > 0 && (
           <label className="recent-picker">
             <span>{t("selection.recent")}</span>
-            <select
-              defaultValue=""
-              onChange={(event) => {
-                if (event.target.value) onSelectRecent(event.target.value);
-                event.target.value = "";
-              }}
-            >
-              <option value="">{t("selection.recentPlaceholder")}</option>
-              {recentFolders.map((path) => (
-                <option key={path} value={path}>{path}</option>
-              ))}
-            </select>
+            <AccessibleSelect value="" ariaLabel={t("selection.recent")} onChange={onSelectRecent} options={[{ value: "", label: t("selection.recentPlaceholder") }, ...recentFolders.map((path) => ({ value: path, label: path }))]} />
           </label>
         )}
-      </div>
+      </div>}
     </section>
   );
 }

@@ -1,9 +1,10 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Check, RefreshCw, RotateCcw, Save, Settings2, X } from "lucide-react";
+import { Check, File, FolderOpen, RefreshCw, RotateCcw, Save, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import { applyTheme } from "../theme";
+import { AccessibleSelect } from "./AccessibleSelect";
 
 export interface AppSettings {
   bitrate_kbps: number;
@@ -185,14 +186,6 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
 
   return (
     <section className="settings-card">
-      <div className="workbench-heading">
-        <div>
-          <div className="eyebrow">{t("settings.eyebrow")}</div>
-          <h2>{t("settings.title")}</h2>
-          <p>{t("settings.subtitle")}</p>
-        </div>
-        <Settings2 size={21} />
-      </div>
       <nav className="settings-subnav" aria-label={t("settings.title")}>
         <a href="#settings-appearance">{t("settings.theme")}</a>
         <a href="#settings-behavior">{t("settings.behavior.title")}</a>
@@ -200,7 +193,6 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
       </nav>
       <section id="settings-appearance" className="settings-group settings-appearance-group">
         <div className="settings-section-heading">
-          <div className="eyebrow">{t("settings.theme")}</div>
           <h3>{t("settings.theme")}</h3>
         </div>
         <div className="theme-settings" role="group" aria-label={t("settings.theme")}>
@@ -213,24 +205,16 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
       </section>
       <section id="settings-behavior" className="settings-group">
       <div className="settings-section-heading">
-        <div className="eyebrow">{t("settings.behavior.eyebrow")}</div>
         <h3>{t("settings.behavior.title")}</h3>
       </div>
       <div className="settings-grid">
         <label>
           {t("settings.format")}
-          <select value={settings.format} onChange={(event) => update("format", event.target.value)}>
-            <option value="opus">Opus</option>
-            <option value="mp3">MP3</option>
-            <option value="aac">AAC</option>
-            <option value="flac">FLAC</option>
-          </select>
+          <AccessibleSelect value={settings.format} onChange={(value) => update("format", value)} ariaLabel={t("settings.format")} options={["opus", "mp3", "aac", "flac"].map((value) => ({ value, label: value.toUpperCase() }))} />
         </label>
         <label>
           {t("settings.bitrate")}
-          <select value={settings.bitrate_kbps} onChange={(event) => update("bitrate_kbps", Number(event.target.value))}>
-            {[64, 96, 128, 160, 192, 256].map((rate) => <option key={rate} value={rate}>{rate} kbps</option>)}
-          </select>
+          <AccessibleSelect value={settings.bitrate_kbps} onChange={(value) => update("bitrate_kbps", Number(value))} ariaLabel={t("settings.bitrate")} options={[64, 96, 128, 160, 192, 256].map((rate) => ({ value: String(rate), label: `${rate} kbps` }))} />
         </label>
         <label>
           {t("settings.lufs")}
@@ -240,21 +224,12 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
           {t("settings.template")}
           <input value={settings.filename_template} onChange={(event) => update("filename_template", event.target.value)} />
         </label>
-        <SettingsPath label={t("settings.outputFolder")} value={settings.output_directory ?? ""} onChange={(value) => update("output_directory", value || null)} onChoose={() => void choosePath("output_directory", true)} />
+        <SettingsPath label={t("settings.outputFolder")} value={settings.output_directory ?? ""} folder onChange={(value) => update("output_directory", value || null)} onChoose={() => void choosePath("output_directory", true)} />
         <SettingsPath label={t("settings.ffmpeg")} value={settings.ffmpeg_path ?? ""} onChange={(value) => update("ffmpeg_path", value || null)} onChoose={() => void choosePath("ffmpeg_path", false, ["exe"])} />
         <SettingsPath label={t("settings.rules")} value={settings.rules_path ?? ""} onChange={(value) => update("rules_path", value || null)} onChoose={() => void choosePath("rules_path", false, ["toml"])} />
         <label>
           {t("settings.language")}
-          <select
-            value={settings.language}
-            onChange={(event) => {
-              void changeLanguage(event.target.value);
-            }}
-          >
-            <option value="auto">{t("settings.language.auto")}</option>
-            <option value="es">{t("settings.language.es")}</option>
-            <option value="en">{t("settings.language.en")}</option>
-          </select>
+          <AccessibleSelect value={settings.language} onChange={(value) => { void changeLanguage(value); }} ariaLabel={t("settings.language")} options={[{ value: "auto", label: t("settings.language.auto") }, { value: "es", label: t("settings.language.es") }, { value: "en", label: t("settings.language.en") }]} />
         </label>
       </div>
       <div className="settings-toggles">
@@ -268,7 +243,6 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
       </section>
       <section id="settings-maintenance" className="settings-group">
       <div className="settings-section-heading">
-        <div className="eyebrow">{t("settings.maintenance.title")}</div>
         <h3>{t("settings.maintenance.title")}</h3>
       </div>
       <div className="settings-update-row">
@@ -310,7 +284,7 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
   );
 }
 
-function SettingsPath({ label, value, onChange, onChoose }: { label: string; value: string; onChange: (value: string) => void; onChoose: () => void }) {
+function SettingsPath({ label, value, onChange, onChoose, folder = false }: { label: string; value: string; onChange: (value: string) => void; onChoose: () => void; folder?: boolean }) {
   const { t } = useI18n();
   return (
     <label>
@@ -318,7 +292,7 @@ function SettingsPath({ label, value, onChange, onChoose }: { label: string; val
       <div className="settings-path">
         <input value={value} onChange={(event) => onChange(event.target.value)} />
         <button className="icon-button" type="button" aria-label={t("settings.choosePath", { label })} onClick={onChoose}>
-          <Settings2 size={15} />
+          {folder ? <FolderOpen size={16} /> : <File size={16} />}
         </button>
       </div>
     </label>
