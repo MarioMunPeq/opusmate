@@ -47,6 +47,22 @@ jobs:
             throw "plugins.updater.pubkey sigue usando el marcador. Pega la clave pública generada con 'tauri signer generate' en apps/opusmate-app/src-tauri/tauri.conf.json."
           }
 
+      - name: Validar versión del tag y los paquetes
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}" -replace '^v', ''
+          if ($version -match '^\d+\.\d+$') { $version += ".0" }
+          $workspaceVersion = [regex]::Match((Get-Content "Cargo.toml" -Raw), '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"').Groups[1].Value
+          $tauriCargoVersion = [regex]::Match((Get-Content "apps/opusmate-app/src-tauri/Cargo.toml" -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          $packageVersion = (Get-Content "apps/opusmate-app/package.json" -Raw | ConvertFrom-Json).version
+          $tauriVersion = (Get-Content "apps/opusmate-app/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          $versions = @($workspaceVersion, $tauriCargoVersion, $packageVersion, $tauriVersion)
+          $mismatches = @($versions | Where-Object { $_ -ne $version })
+          if ([string]::IsNullOrWhiteSpace($version) -or $mismatches.Count -gt 0) {
+            throw "El tag ${{ github.ref_name }} se publica como $version, pero las versiones del workspace/app son: $($versions -join ', '). Alinea todos los manifiestos con el tag."
+          }
+          Write-Host "Versión de publicación validada: $version"
+
       - name: Cachear FFmpeg preparado
         uses: actions/cache@v4
         with:
@@ -94,6 +110,7 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           $version = $tag -replace '^v', ''
+          if ($version -match '^\d+\.\d+$') { $version += ".0" }
           $lines = Get-Content "CHANGELOG.md"
           $start = $lines | Select-String -Pattern "^##\s+$([regex]::Escape($version))\s*$" | Select-Object -First 1
           if ($start) {
@@ -123,6 +140,7 @@ jobs:
         shell: pwsh
         run: |
           $version = "${{ github.ref_name }}" -replace '^v', ''
+          if ($version -match '^\d+\.\d+$') { $version += ".0" }
           $installer = Get-ChildItem "target/release/bundle/nsis/*_${version}_*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (!$installer) {
             throw "No se encontró el instalador de la versión $version para latest.json."

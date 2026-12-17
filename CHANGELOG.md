@@ -1,6 +1,6 @@
 # Changelog
 
-## Sin publicar
+## 0.9.0
 
 - Sustituido el Estudio visual de 0.8.5 por el rediseño **Analog Studio**. Se
   retiraron sus controles de apariencia, estado guardado y textos de interfaz;
@@ -9,7 +9,6 @@
   Ajustes con una base visual común, tipografías locales y barra de transporte.
 - Afinados contraste, tamaños mínimos, estados de foco y movimiento reducido;
   las animaciones usan transformaciones y opacidad.
-- No se ha aumentado la versión publicada.
 
 ## 0.8.5
 

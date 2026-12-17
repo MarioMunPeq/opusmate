@@ -4,8 +4,7 @@ Actualizado: 2026-12-17
 
 ## Rediseño visual Analog Studio (fases 0–5)
 
-Estado: **implementado en el árbol de trabajo; sin publicar ni cambiar la
-versión**. El sistema visual de 0.8.5 fue retirado y sustituido por una
+Estado: **implementado para la versión 0.9.0**. El sistema visual de 0.8.5 fue retirado y sustituido por una
 interfaz de tema cálido con rail lateral, stage/inspector, barra de transporte y
 pantallas renovadas. Se conserva solo el tema Oscuro / Claro / Sistema y el
 idioma; `opusmate.appearance` se limpia silenciosamente al iniciar.

@@ -1,6 +1,6 @@
 # Roadmap de OpusMate
 
-Estado de versión: **v0.8.5** publicada. El estudio visual de esa versión ya fue sustituido en el árbol de trabajo por el rediseño Analog Studio; no se ha cambiado el número de versión.
+Estado de versión: **v0.9.0** en preparación para la publicación del tag `v0.9`. El estudio visual de 0.8.5 ya fue sustituido por el rediseño Analog Studio.
 Este documento recoge las ideas y su prioridad. Se actualiza a medida que se avanza.
 
 **Leyenda:** `[x]` hecho · `[ ]` pendiente · 🔥 prioridad alta · 💡 idea a valorar
@@ -146,8 +146,9 @@ abierta mediante `tauri-plugin-single-instance`.
 Este apartado describe la release original 0.8.5. Su sistema visual fue
 reemplazado por **Analog Studio** en el árbol de trabajo: se eliminó el editor
 de apariencia y sus opciones de acento, ambientes, anchura, densidad y bordes.
-Se conserva el tema Oscuro, Claro o Sistema. La renovación visual está pendiente
-de publicarse en una versión posterior; el número de versión no se ha cambiado.
+Se conserva el tema Oscuro, Claro o Sistema. La renovación visual se integra en
+la versión 0.9.0, preparada con el tag corto `v0.9`; la release histórica 0.8.5
+permanece intacta.
 
 Histórico de la release: **Ajustes → Estudio visual** permitía elegir tema (Oscuro, Claro o
 Sistema), color de acento entre ocho presets o con selector libre, ambiente
