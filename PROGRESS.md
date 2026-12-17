@@ -134,6 +134,44 @@ Pendiente de prueba manual:
 - Arrancar con el sistema en inglés y en otro idioma para comprobar la detección
   inicial (inglés frente a español).
 
+## Estudio visual 0.8.5
+
+| Elemento | Estado | Detalle |
+|---|---|---|
+| Motor de apariencia | Hecho | `theme.ts` amplía `Appearance` (acento, ambiente, navegación, densidad, ancho, bordes y resplandor) y aplica `data-*` + variables CSS en tiempo real. |
+| Color de acento | Hecho | Ocho presets (lima, aguamarina, cielo, violeta, rosa, ámbar, coral, hielo) y selector libre; se calcula el color de tinta para mantener contraste. |
+| Ambientes | Hecho | Obsidiana, Grafito, Océano, Bosque y Arena, con variantes para tema oscuro y claro. |
+| Distribución | Hecho | Navegación amplia/compacta, densidad cómoda/compacta, ancho amplio/enfocado y bordes suaves/definidos. |
+| Persistencia | Hecho | `localStorage` (`opusmate.appearance` y `opusmate.theme`) aplicado antes de montar React; el reset de Ajustes restaura el aspecto original. |
+| Rediseño | Hecho | Nueva hoja de estilos con variables, superficies glass, gradientes, tipografía, tablas, botones, paleta, avisos y vista previa en vivo. |
+| i18n | Hecho | 678 claves en `es.json` y `en.json`, incluidas todas las etiquetas del estudio visual. |
+| Documentación | Hecho | README (es/en), CHANGELOG 0.8.5, ROADMAP y versión 0.8.5 en workspace, app, package y Tauri. |
+
+Validación de esta etapa:
+
+- `npm run lint` y `npm run build`: correctos; paridad de 678 claves y aviso
+  único ya conocido del chunk principal >500 kB.
+- `cargo fmt --all -- --check`: correcto.
+- `cargo clippy --workspace --all-targets -- -D warnings`: correcto.
+- `cargo test --workspace`: correcto (88 core, 3 cancelación, 1 conversión sin
+  `ffprobe`, 5 CLI y 10 app).
+- Revisión visual con Edge headless sobre la app Vite: tema oscuro/claro, acentos
+  lima/ámbar/violeta, ambiente arena/océano, navegación compacta y secciones
+  Convertir, Comparar, Biblioteca, Marcas de agua, Metadatos, Carátulas,
+  Duplicados y Ajustes. Se corrigió el tamaño de los checkboxes nativos en
+  Convertir y se añadió tooltip a la navegación compacta.
+
+Pendiente de prueba manual:
+
+- Probar los ocho acentos y un color personalizado en tema oscuro y claro.
+- Recorrer los cinco ambientes y comprobar que las tablas, avisos y tarjetas
+  mantienen buen contraste.
+- Alternar navegación compacta, densidad compacta, ancho enfocado y bordes
+  definidos; revisar que no se corta ningún control.
+- Cerrar y reabrir la app para verificar que el aspecto se recuerda y no hay
+  destello de tema al arrancar.
+- Revisar la vista previa del estudio visual y el botón de restablecer.
+
 ## Comodidad 0.8.0
 
 | Elemento | Estado | Detalle |
@@ -254,11 +292,11 @@ domina el tiempo de conversión.
 
 ## Última validación
 
-- `cargo test --workspace`: 87 core + 3 integración de cancelación + 1 de
-  conversión sin `ffprobe` + 5 CLI + 7 app, todo correcto.
+- `cargo test --workspace`: 88 core + 3 integración de cancelación + 1 de
+  conversión sin `ffprobe` + 5 CLI + 10 app (v0.8.5), todo correcto.
 - `cargo clippy --workspace --all-targets -- -D warnings`: correcto.
 - `cargo fmt --all -- --check`: correcto.
-- `npm run lint` y `npm run build`: correctos.
+- `npm run lint` y `npm run build`: correctos; paridad de 678 claves.
 - Flujo de marcas de agua, conversión, comparación y metadatos verificado con una
   copia temporal de los 13 MP3 reales, sin ffprobe en la ruta de conversión.
 - `cargo check -p opusmate-app` funciona sin los recursos de FFmpeg: `build.rs`

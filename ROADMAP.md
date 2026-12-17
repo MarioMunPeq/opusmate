@@ -1,6 +1,6 @@
 # Roadmap de OpusMate
 
-Estado actual: **v0.8.0** publicada (comodidad completa: tema claro y de sistema, atajos y paleta, ajustes por herramienta, notificaciones, apagado al terminar, menú contextual de Windows, interfaz bilingüe y actualizaciones automáticas).
+Estado actual: **v0.8.5** publicada (estudio visual con temas y color de acento personalizables, ambientes, navegación y densidad ajustables, además de comodidad completa, interfaz bilingüe y actualizaciones automáticas).
 Este documento recoge las ideas y su prioridad. Se actualiza a medida que se avanza.
 
 **Leyenda:** `[x]` hecho · `[ ]` pendiente · 🔥 prioridad alta · 💡 idea a valorar
@@ -12,7 +12,7 @@ Este documento recoge las ideas y su prioridad. Se actualiza a medida que se ava
 | Fase | Objetivo | Versión orientativa |
 |------|----------|---------------------|
 | 1. Difusión y feedback | Que se vea, que lo prueben y recoger fallos | v0.5.x |
-| 2. Comodidad | Actualizaciones automáticas, inglés, tema, atajos, notificaciones y menú contextual | v0.6 – v0.8 |
+| 2. Comodidad | Actualizaciones automáticas, inglés, tema, atajos, notificaciones, menú contextual y estudio visual | v0.6 – v0.8.5 |
 | 3. Funciones inteligentes | Huella acústica, modo vigilancia, perfiles de dispositivo | v0.9 |
 | 4. Calidad y alcance | Tests de interfaz, Linux/macOS, firma del `.exe` | v0.9 – v1.0 |
 
@@ -39,6 +39,8 @@ Este documento recoge las ideas y su prioridad. Se actualiza a medida que se ava
   inglés completo
 - [x] Fase 2 de comodidad: tema claro y de sistema, paleta y atajos, ajustes por
   herramienta, notificación y apagado al terminar, menú contextual de Windows
+- [x] Estudio visual 0.8.5: color de acento libre, cinco ambientes, navegación
+  amplia o compacta, densidad, ancho de contenido, bordes y resplandor ambiental
 
 ---
 
@@ -139,6 +141,24 @@ abierta mediante `tauri-plugin-single-instance`.
 - [x] Notificación del sistema al terminar una conversión larga
 - [x] Opción «Apagar el equipo al terminar» para colas muy largas
 - [x] Integración con el menú contextual de Windows («Convertir con OpusMate»)
+
+### [x] 🔥 Estudio visual y temas personalizables (v0.8.5)
+
+Hecho: **Ajustes → Estudio visual** permite elegir tema (Oscuro, Claro o
+Sistema), color de acento entre ocho presets o con selector libre, ambiente
+(Obsidiana, Grafito, Océano, Bosque o Arena), navegación amplia o compacta,
+densidad cómoda o compacta, ancho de contenido amplio o enfocado, bordes suaves
+o definidos y resplandor ambiental. Todo se aplica al instante y se recuerda en
+el equipo mediante `localStorage`; el tema sigue guardándose en la configuración.
+La interfaz se rediseñó con superficies glass, gradientes, tipografía de mayor
+jerarquía, botones con profundidad, tablas más legibles, paleta de comandos y
+avisos flotantes coherentes con el acento elegido.
+
+- [x] Color de acento personalizable con presets y selector libre
+- [x] Cinco ambientes de fondo para tema oscuro y claro
+- [x] Navegación amplia o compacta y ancho de contenido ajustable
+- [x] Densidad de la interfaz y estilo de bordes
+- [x] Resplandor ambiental y vista previa en vivo dentro de Ajustes
 
 ---
 

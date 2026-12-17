@@ -3,7 +3,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Check, RefreshCw, RotateCcw, Save, Settings2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
-import { applyTheme } from "../theme";
+import { applyAppearance, applyTheme, defaultAppearance, loadAppearance, saveAppearance, type Appearance } from "../theme";
+import { AppearanceStudio } from "./AppearanceStudio";
 
 export interface AppSettings {
   bitrate_kbps: number;
@@ -52,6 +53,12 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [contextMenuEnabled, setContextMenuEnabled] = useState(false);
   const [contextMenuBusy, setContextMenuBusy] = useState(false);
+  const [appearance, setAppearance] = useState<Appearance>(() => loadAppearance());
+
+  useEffect(() => {
+    applyAppearance(appearance);
+    saveAppearance(appearance);
+  }, [appearance]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -99,6 +106,20 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
     setSettings((current) => ({ ...current, [key]: value }));
   }
 
+  function changeTheme(theme: string) {
+    update("theme", theme);
+    applyTheme(theme);
+  }
+
+  function updateAppearance(patch: Partial<Appearance>) {
+    setAppearance((current) => ({ ...current, ...patch }));
+  }
+
+  function resetAppearance() {
+    setAppearance({ ...defaultAppearance });
+    onNotice("info", t("settings.appearance.resetDone"));
+  }
+
   async function changeLanguage(language: string) {
     const next = { ...settings, language };
     setSettings(next);
@@ -139,6 +160,7 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
     try {
       await invoke("save_app_settings", { config: settings });
       applyTheme(settings.theme);
+      applyAppearance(appearance);
       setPreference(settings.language);
       onSettingsSaved(settings);
       onNotice("success", t("notice.settingsSaved"));
@@ -161,6 +183,7 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
   async function resetSettings() {
     setSettings(defaults);
     setPreference(defaults.language);
+    setAppearance({ ...defaultAppearance });
     if (!isTauri()) {
       onNotice("info", t("settings.desktopReset"));
       return;
@@ -187,6 +210,17 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
           <p>{t("settings.subtitle")}</p>
         </div>
         <Settings2 size={21} />
+      </div>
+      <AppearanceStudio
+        appearance={appearance}
+        theme={settings.theme}
+        onChange={updateAppearance}
+        onThemeChange={changeTheme}
+        onReset={resetAppearance}
+      />
+      <div className="settings-section-heading">
+        <div className="eyebrow">{t("settings.behavior.eyebrow")}</div>
+        <h3>{t("settings.behavior.title")}</h3>
       </div>
       <div className="settings-grid">
         <label>
@@ -215,14 +249,6 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
         <SettingsPath label={t("settings.outputFolder")} value={settings.output_directory ?? ""} onChange={(value) => update("output_directory", value || null)} onChoose={() => void choosePath("output_directory", true)} />
         <SettingsPath label={t("settings.ffmpeg")} value={settings.ffmpeg_path ?? ""} onChange={(value) => update("ffmpeg_path", value || null)} onChoose={() => void choosePath("ffmpeg_path", false, ["exe"])} />
         <SettingsPath label={t("settings.rules")} value={settings.rules_path ?? ""} onChange={(value) => update("rules_path", value || null)} onChoose={() => void choosePath("rules_path", false, ["toml"])} />
-        <label>
-          {t("settings.theme")}
-          <select value={settings.theme} onChange={(event) => update("theme", event.target.value)}>
-            <option value="dark">{t("settings.theme.dark")}</option>
-            <option value="light">{t("settings.theme.light")}</option>
-            <option value="system">{t("settings.theme.system")}</option>
-          </select>
-        </label>
         <label>
           {t("settings.language")}
           <select

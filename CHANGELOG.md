@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.5
+
+- Nuevo **Estudio visual** en Ajustes: tema Oscuro, Claro o Sistema, color de
+  acento con ocho presets y selector libre, cinco ambientes (Obsidiana, Grafito,
+  Océano, Bosque y Arena), navegación amplia o compacta, densidad cómoda o
+  compacta, ancho de contenido amplio o enfocado, bordes suaves o definidos y
+  resplandor ambiental. Todo se aplica al instante y se recuerda en el equipo.
+- Rediseño visual completo: superficies con profundidad y glass, gradientes
+  suaves, tipografía más jerárquica, botones y campos con estados refinados,
+  tablas más legibles, paleta de comandos, avisos y barras de progreso
+  coherentes con el color elegido.
+- Vista previa en vivo dentro de Ajustes y tema recordado antes de montar React
+  para evitar destellos al abrir la aplicación.
+
 ## 0.8.0
 
 - Tema claro completo y opción **Sistema** que sigue al sistema operativo en

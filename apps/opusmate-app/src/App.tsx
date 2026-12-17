@@ -1179,6 +1179,7 @@ function App() {
               className={`nav-item ${section === id ? "active" : ""}`}
               key={id}
               onClick={() => setSection(id)}
+              title={t(sectionLabels[id])}
               aria-current={section === id ? "page" : undefined}
             >
               <Icon size={18} strokeWidth={1.8} />
