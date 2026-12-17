@@ -1,5 +1,16 @@
 # Changelog
 
+## Sin publicar
+
+- Sustituido el Estudio visual de 0.8.5 por el rediseño **Analog Studio**. Se
+  retiraron sus controles de apariencia, estado guardado y textos de interfaz;
+  el tema Oscuro / Claro / Sistema permanece disponible.
+- Renovadas las pantallas de Convertir, Comparar, Biblioteca, herramientas y
+  Ajustes con una base visual común, tipografías locales y barra de transporte.
+- Afinados contraste, tamaños mínimos, estados de foco y movimiento reducido;
+  las animaciones usan transformaciones y opacidad.
+- No se ha aumentado la versión publicada.
+
 ## 0.8.5
 
 - Nuevo **Estudio visual** en Ajustes: tema Oscuro, Claro o Sistema, color de

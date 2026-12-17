@@ -1,4 +1,3 @@
-import { motion } from "framer-motion";
 import { Download, ExternalLink, X } from "lucide-react";
 import { useI18n } from "../i18n";
 
@@ -24,13 +23,10 @@ export function UpdateNotice({
   const { t, formatNumber } = useI18n();
   const percent = Math.round(Math.min(100, Math.max(0, progress)));
   return (
-    <motion.aside
+    <aside
       className="update-notice"
       role="status"
       aria-live="polite"
-      initial={{ opacity: 0, y: -8 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -8 }}
     >
       <div className="update-notice-head">
         <div>
@@ -66,6 +62,6 @@ export function UpdateNotice({
           </button>
         </div>
       )}
-    </motion.aside>
+    </aside>
   );
 }

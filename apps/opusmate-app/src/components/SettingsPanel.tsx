@@ -3,8 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Check, RefreshCw, RotateCcw, Save, Settings2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
-import { applyAppearance, applyTheme, defaultAppearance, loadAppearance, saveAppearance, type Appearance } from "../theme";
-import { AppearanceStudio } from "./AppearanceStudio";
+import { applyTheme } from "../theme";
 
 export interface AppSettings {
   bitrate_kbps: number;
@@ -53,13 +52,6 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [contextMenuEnabled, setContextMenuEnabled] = useState(false);
   const [contextMenuBusy, setContextMenuBusy] = useState(false);
-  const [appearance, setAppearance] = useState<Appearance>(() => loadAppearance());
-
-  useEffect(() => {
-    applyAppearance(appearance);
-    saveAppearance(appearance);
-  }, [appearance]);
-
   useEffect(() => {
     if (!isTauri()) return;
     void invoke<AppSettings>("load_app_settings")
@@ -111,15 +103,6 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
     applyTheme(theme);
   }
 
-  function updateAppearance(patch: Partial<Appearance>) {
-    setAppearance((current) => ({ ...current, ...patch }));
-  }
-
-  function resetAppearance() {
-    setAppearance({ ...defaultAppearance });
-    onNotice("info", t("settings.appearance.resetDone"));
-  }
-
   async function changeLanguage(language: string) {
     const next = { ...settings, language };
     setSettings(next);
@@ -158,11 +141,11 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
     }
     setBusy(true);
     try {
-      await invoke("save_app_settings", { config: settings });
-      applyTheme(settings.theme);
-      applyAppearance(appearance);
-      setPreference(settings.language);
-      onSettingsSaved(settings);
+      const config = { ...settings, theme: document.documentElement.dataset.themePreference ?? settings.theme };
+      await invoke("save_app_settings", { config });
+      applyTheme(config.theme);
+      setPreference(config.language);
+      onSettingsSaved(config);
       onNotice("success", t("notice.settingsSaved"));
     } catch (error) {
       onNotice("error", t("notice.settingsSaveError", { detail: translateMessage(error) }));
@@ -183,7 +166,6 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
   async function resetSettings() {
     setSettings(defaults);
     setPreference(defaults.language);
-    setAppearance({ ...defaultAppearance });
     if (!isTauri()) {
       onNotice("info", t("settings.desktopReset"));
       return;
@@ -211,13 +193,25 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
         </div>
         <Settings2 size={21} />
       </div>
-      <AppearanceStudio
-        appearance={appearance}
-        theme={settings.theme}
-        onChange={updateAppearance}
-        onThemeChange={changeTheme}
-        onReset={resetAppearance}
-      />
+      <nav className="settings-subnav" aria-label={t("settings.title")}>
+        <a href="#settings-appearance">{t("settings.theme")}</a>
+        <a href="#settings-behavior">{t("settings.behavior.title")}</a>
+        <a href="#settings-maintenance">{t("settings.maintenance.title")}</a>
+      </nav>
+      <section id="settings-appearance" className="settings-group settings-appearance-group">
+        <div className="settings-section-heading">
+          <div className="eyebrow">{t("settings.theme")}</div>
+          <h3>{t("settings.theme")}</h3>
+        </div>
+        <div className="theme-settings" role="group" aria-label={t("settings.theme")}>
+          {(["dark", "light", "system"] as const).map((theme) => (
+            <button type="button" key={theme} className={settings.theme === theme ? "active" : ""} aria-pressed={settings.theme === theme} onClick={() => changeTheme(theme)}>
+              {t(`settings.theme.${theme}`)}
+            </button>
+          ))}
+        </div>
+      </section>
+      <section id="settings-behavior" className="settings-group">
       <div className="settings-section-heading">
         <div className="eyebrow">{t("settings.behavior.eyebrow")}</div>
         <h3>{t("settings.behavior.title")}</h3>
@@ -271,6 +265,12 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
         <CheckSetting label={t("settings.shutdownOnFinish")} checked={settings.shutdown_on_finish} onChange={(value) => update("shutdown_on_finish", value)} />
       </div>
       <p className="settings-hint">{t("settings.shutdownHint")}</p>
+      </section>
+      <section id="settings-maintenance" className="settings-group">
+      <div className="settings-section-heading">
+        <div className="eyebrow">{t("settings.maintenance.title")}</div>
+        <h3>{t("settings.maintenance.title")}</h3>
+      </div>
       <div className="settings-update-row">
         <button className="button-secondary" onClick={() => void checkUpdates()} disabled={checkingUpdates} aria-busy={checkingUpdates}>
           <RefreshCw size={15} className={checkingUpdates ? "spin" : undefined} />
@@ -297,6 +297,7 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
               : t("settings.contextMenuAdd")}
         </button>
       </div>
+      </section>
       <div className="settings-actions">
         <button className="button-secondary" onClick={() => void resetSettings()} disabled={busy}>
           <RotateCcw size={15} /> {t("settings.reset")}

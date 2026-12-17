@@ -53,7 +53,9 @@ too long.
 
 ## Demo and screenshots
 
-![OpusMate demo: choose a folder, convert to Opus and review the savings](docs/demo.gif)
+> The screenshots below show the v0.8.5 interface. They will be replaced with
+> Analog Studio captures before the redesigned UI is released; they do not
+> represent the current working tree.
 
 | Convert | Watermarks |
 |:---:|:---:|
@@ -67,7 +69,7 @@ too long.
 |:---:|
 | ![Metadata editor with autofill, normalization and field audit](docs/screenshots/metadatos.png) |
 
-<!-- Replace docs/demo.gif and docs/screenshots/*.png with real captures before publishing. -->
+<!-- Refresh docs/screenshots/*.png with real Analog Studio captures before publishing. -->
 
 ## What it does and why
 
@@ -106,7 +108,7 @@ too long.
 | **Tools** | Artist/Album organization, M3U/M3U8 playlists, direct CUE splitting to Opus, backups and restore. |
 | **CLI** | Every flow above from the terminal, with `--dry-run`, JSON/CSV reports and persistent configuration. |
 | **Language** | Spanish and English interface, switched instantly from Settings; dates, sizes, numbers and plurals adapt to the language. |
-| **Appearance** | Visual studio with Dark, Light or System theme, free accent color, five moods (Obsidian, Graphite, Ocean, Forest and Sand), expanded or compact navigation, density, content width, corners and ambient glow. Applies instantly and is remembered. |
+| **Appearance** | Analog Studio redesign with Dark, Light or System theme, a left navigation rail, stage and inspector, transport bar and locally bundled fonts. Respects the operating system's reduced-motion preference. |
 | **Theme and comfort** | `Ctrl+K` command palette, `Ctrl+,`, `Ctrl+O` and `Ctrl+1–8` shortcuts, per-tool settings remembered across sessions, system notification when tasks over 10 s finish, optional shutdown-on-finish (cancellable) and a “Convert with OpusMate” Windows Explorer context menu. |
 
 ## Download and installation
@@ -195,9 +197,9 @@ folder while OpusMate is closed. The `data` folder is preserved.
 The preview shows the final path before anything is written. The global bar
 shows the current file, speed, remaining time and lets you actually cancel.
 
-In **Settings → Visual studio** you can change the theme (Dark, Light or
-System), accent color, mood, navigation, density, content width and corners;
-everything applies instantly. You can also enable the “Convert with OpusMate”
+In **Settings** you can choose the Dark, Light or System theme and the language.
+The interface uses the Analog Studio design and follows the operating system's
+reduced-motion preference. You can also enable the “Convert with OpusMate”
 context menu for audio files and folders, and choose **Shut down the computer
 when finished** for a conversion (with a cancellable 60 s countdown). Press
 `Ctrl+K` to open the command palette with every action; each tool remembers its

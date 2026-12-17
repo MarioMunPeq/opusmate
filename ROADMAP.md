@@ -1,6 +1,6 @@
 # Roadmap de OpusMate
 
-Estado actual: **v0.8.5** publicada (estudio visual con temas y color de acento personalizables, ambientes, navegación y densidad ajustables, además de comodidad completa, interfaz bilingüe y actualizaciones automáticas).
+Estado de versión: **v0.8.5** publicada. El estudio visual de esa versión ya fue sustituido en el árbol de trabajo por el rediseño Analog Studio; no se ha cambiado el número de versión.
 Este documento recoge las ideas y su prioridad. Se actualiza a medida que se avanza.
 
 **Leyenda:** `[x]` hecho · `[ ]` pendiente · 🔥 prioridad alta · 💡 idea a valorar
@@ -39,8 +39,7 @@ Este documento recoge las ideas y su prioridad. Se actualiza a medida que se ava
   inglés completo
 - [x] Fase 2 de comodidad: tema claro y de sistema, paleta y atajos, ajustes por
   herramienta, notificación y apagado al terminar, menú contextual de Windows
-- [x] Estudio visual 0.8.5: color de acento libre, cinco ambientes, navegación
-  amplia o compacta, densidad, ancho de contenido, bordes y resplandor ambiental
+- [x] Estudio visual 0.8.5 (histórico; sustituido por el rediseño Analog Studio)
 
 ---
 
@@ -142,9 +141,15 @@ abierta mediante `tauri-plugin-single-instance`.
 - [x] Opción «Apagar el equipo al terminar» para colas muy largas
 - [x] Integración con el menú contextual de Windows («Convertir con OpusMate»)
 
-### [x] 🔥 Estudio visual y temas personalizables (v0.8.5)
+### [x] 🔥 Estudio visual y temas personalizables (v0.8.5; sustituido)
 
-Hecho: **Ajustes → Estudio visual** permite elegir tema (Oscuro, Claro o
+Este apartado describe la release original 0.8.5. Su sistema visual fue
+reemplazado por **Analog Studio** en el árbol de trabajo: se eliminó el editor
+de apariencia y sus opciones de acento, ambientes, anchura, densidad y bordes.
+Se conserva el tema Oscuro, Claro o Sistema. La renovación visual está pendiente
+de publicarse en una versión posterior; el número de versión no se ha cambiado.
+
+Histórico de la release: **Ajustes → Estudio visual** permitía elegir tema (Oscuro, Claro o
 Sistema), color de acento entre ocho presets o con selector libre, ambiente
 (Obsidiana, Grafito, Océano, Bosque o Arena), navegación amplia o compacta,
 densidad cómoda o compacta, ancho de contenido amplio o enfocado, bordes suaves

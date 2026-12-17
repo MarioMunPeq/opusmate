@@ -1,4 +1,5 @@
 import { FileAudio2, FilePlus2, FolderOpen, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 
 export interface SelectionSummary {
@@ -31,6 +32,7 @@ interface SelectionPanelProps {
   onChooseFolder: () => void;
   onSelectRecent: (path: string) => void;
   onClear: () => void;
+  variant?: "default" | "convert";
 }
 
 export function PathField({
@@ -88,11 +90,33 @@ export function SelectionPanel({
   onChooseFolder,
   onSelectRecent,
   onClear,
+  variant = "default",
 }: SelectionPanelProps) {
   const { t, formatBytes, formatNumber } = useI18n();
+  const waveformRef = useRef<HTMLSpanElement>(null);
+  const [waveformActive, setWaveformActive] = useState(false);
+
+  useEffect(() => {
+    const element = waveformRef.current;
+    if (!element || variant !== "convert") return;
+    let inView = false;
+    const update = () => setWaveformActive(inView && document.visibilityState === "visible");
+    const observer = new IntersectionObserver(([entry]) => {
+      inView = Boolean(entry?.isIntersecting);
+      update();
+    });
+    observer.observe(element);
+    document.addEventListener("visibilitychange", update);
+    update();
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [variant]);
+
   return (
-    <section className="selection-panel" aria-label={t("selection.sharedFiles")}>
-      <div className="drop-zone" onClick={onChooseFiles} aria-label={t("selection.dropZone")}>
+    <section className={`selection-panel ${variant === "convert" ? "selection-panel-convert" : ""}`} aria-label={t("selection.sharedFiles")}>
+      <div className={`drop-zone ${summary.paths.length ? "has-files" : ""}`} onClick={onChooseFiles} aria-label={t("selection.dropZone")}>
         <button type="button" className="drop-target" onClick={(event) => { event.stopPropagation(); onChooseFiles(); }}>
           <div className="drop-icon"><FileAudio2 size={19} /></div>
           <div className="drop-copy">
@@ -122,10 +146,15 @@ export function SelectionPanel({
               </span>
             )}
           </div>
+          {variant === "convert" && summary.paths.length === 0 && (
+            <span className={`idle-waveform ${waveformActive ? "is-active" : ""}`} ref={waveformRef} aria-hidden="true">
+              {Array.from({ length: 28 }, (_, index) => <i key={index} style={{ animationDelay: `${index * 24}ms` }} />)}
+            </span>
+          )}
         </button>
         <button
           type="button"
-          className="button-secondary"
+          className={variant === "convert" ? "button-primary" : "button-secondary"}
           disabled={busy}
           onClick={(event) => {
             event.stopPropagation();
@@ -159,6 +188,23 @@ export function SelectionPanel({
           </button>
         )}
       </div>
+      {variant === "convert" && summary.paths.length > 0 && (
+        <div className="convert-file-list" aria-label={t("selection.files", { count: summary.paths.length }, summary.paths.length)}>
+          {summary.paths.slice(0, 6).map((path) => {
+            const name = path.split(/[\\/]/).pop() || path;
+            const extension = name.includes(".") ? name.split(".").pop()?.toUpperCase() ?? "AUDIO" : "AUDIO";
+            return (
+              <div className="convert-file-row" key={path} title={path}>
+                <span className="convert-file-art"><FileAudio2 size={16} /></span>
+                <span className="convert-file-name">{name}</span>
+                <span className="codec-badge">{extension}</span>
+                {summary.paths.length === 1 && <span className="convert-file-size">{formatBytes(summary.total_bytes)}</span>}
+              </div>
+            );
+          })}
+          {summary.paths.length > 6 && <div className="convert-file-more">{t("selection.more", { count: summary.paths.length - 6 }, summary.paths.length - 6)}</div>}
+        </div>
+      )}
       <div className="selection-meta">
         <span>
           {summary.paths.length > 0

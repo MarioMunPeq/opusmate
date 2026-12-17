@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown, FolderOpen, RotateCcw, WandSparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { isMessage, useI18n, type I18nValue, type Message } from "../i18n";
@@ -54,6 +55,7 @@ interface FeatureWorkbenchProps {
   section: SectionName;
   paths: string[];
   settings?: AppSettings | null;
+  inspectorTarget?: HTMLDivElement | null;
   paletteRef?: MutableRefObject<WorkbenchPalette | null>;
   onUndoAvailabilityChange?: (available: boolean) => void;
   onNotice: (kind: "success" | "error" | "info", text: string) => void;
@@ -175,7 +177,7 @@ function persistToolOptions(stored: Record<string, Options>) {
 const rowHeight = 62;
 const viewportHeight = 434;
 
-export function FeatureWorkbench({ section, paths, settings, paletteRef, onUndoAvailabilityChange, onNotice }: FeatureWorkbenchProps) {
+export function FeatureWorkbench({ section, paths, settings, inspectorTarget, paletteRef, onUndoAvailabilityChange, onNotice }: FeatureWorkbenchProps) {
   const { t, translateMessage } = useI18n();
   const [operation, setOperation] = useState(operations[section][0].id);
   const [storedOptions, setStoredOptions] = useState<Record<string, Options>>(loadStoredToolOptions);
@@ -360,6 +362,22 @@ export function FeatureWorkbench({ section, paths, settings, paletteRef, onUndoA
     };
   });
 
+  const controls = (
+    <div className="workbench-controls">
+      <label className="tool-select">
+        <span>{t("workbench.tool")}</span>
+        <select value={operation} onChange={(event) => { setOperation(event.target.value); setAnalysis(null); setUndoAvailable(false); }}>
+          {operations[section].map((item) => <option key={item.id} value={item.id}>{t(item.labelKey)}</option>)}
+        </select>
+        <ChevronDown size={15} aria-hidden="true" />
+      </label>
+      {renderOptions(operation, options, setOption, pickPath, pickOutput, paths, t)}
+      <button className="button-primary" onClick={() => void analyze()} disabled={busy} aria-busy={busy}>
+        {busy ? <span className="button-spinner" aria-hidden="true" /> : <WandSparkles size={16} />} {busy ? t("workbench.analyzing") : t("workbench.analyze")}
+      </button>
+    </div>
+  );
+
   return (
     <section className="workbench-card">
       <div className="workbench-heading">
@@ -375,26 +393,7 @@ export function FeatureWorkbench({ section, paths, settings, paletteRef, onUndoA
         )}
       </div>
 
-      <div className="workbench-controls">
-        <label className="tool-select">
-          <span>{t("workbench.tool")}</span>
-          <select
-            value={operation}
-            onChange={(event) => {
-              setOperation(event.target.value);
-              setAnalysis(null);
-              setUndoAvailable(false);
-            }}
-          >
-            {operations[section].map((item) => <option key={item.id} value={item.id}>{t(item.labelKey)}</option>)}
-          </select>
-          <ChevronDown size={15} aria-hidden="true" />
-        </label>
-        {renderOptions(operation, options, setOption, pickPath, pickOutput, paths, t)}
-        <button className="button-primary" onClick={() => void analyze()} disabled={busy} aria-busy={busy}>
-          {busy ? <span className="button-spinner" aria-hidden="true" /> : <WandSparkles size={16} />} {busy ? t("workbench.analyzing") : t("workbench.analyze")}
-        </button>
-      </div>
+      {inspectorTarget ? createPortal(controls, inspectorTarget) : controls}
 
       {analysis ? (
         <div className="preview-card">
@@ -458,12 +457,12 @@ export function FeatureWorkbench({ section, paths, settings, paletteRef, onUndoA
                           </div>
                         </td>
                         <td>{translateMessage(row.field_label) || "—"}</td>
-                        <td title={row.before}>
+                        <td className={row.before ? "diff-before" : ""} title={row.before}>
                           {isFilenameField(row.field) && row.before
                             ? <DiffPart value={row.before} other={row.after} side="before" />
                             : beforeText || "—"}
                         </td>
-                        <td title={row.after || detailText}>
+                        <td className={willBeRemoved || (!row.after && Boolean(row.before)) ? "diff-removed" : !row.before && row.after ? "diff-added" : "diff-kept"} title={row.after || detailText}>
                           {isFilenameField(row.field) && row.after
                             ? <DiffPart value={row.after} other={row.before} side="after" />
                             : afterText || (willBeRemoved ? t("value.willBeRemoved") : "—")}
@@ -765,13 +764,24 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
   const metrics: [string, string][] = [
     [t("compare.sizeOriginal"), formatBytes(Number(detail.original_bytes))],
     [t("compare.sizeOpus"), formatBytes(Number(detail.converted_bytes))],
-    [t("compare.saving"), detail.reduction_percent == null ? "—" : `${formatNumber(Number(detail.reduction_percent), { maximumFractionDigits: 1, minimumFractionDigits: 1 })} %`],
     [t("compare.bitrate"), `${originalBitrate} → ${convertedBitrate} kbps`],
     [t("compare.spectralDifference"), detail.spectral_difference == null ? "—" : formatNumber(Number(detail.spectral_difference), { maximumFractionDigits: 4 })],
     [t("compare.loudnessChange"), detail.loudness_delta_lufs == null ? "—" : `${formatNumber(Number(detail.loudness_delta_lufs), { maximumFractionDigits: 2 })} LUFS`],
   ];
+  const savedBytes = Math.abs((Number(detail.original_bytes) || 0) - (Number(detail.converted_bytes) || 0));
   return (
     <>
+      <div className="comparison-hero">
+        <div className="comparison-hero-value"><span>{t("compare.saving")}</span><strong>{detail.reduction_percent == null ? "—" : <AnimatedReduction value={Number(detail.reduction_percent)} />}</strong><small>{t("compare.savedAmount", { size: formatBytes(savedBytes) })}</small><Check size={16} className="comparison-check" aria-hidden="true" /></div>
+        <div className="comparison-size-pair">
+          {sizeBars.map(({ label, bytes }) => (
+            <div key={label}>
+              <span>{label}</span><strong>{formatBytes(bytes)}</strong>
+              <i><b style={{ width: `${(bytes / maxBytes) * 100}%` }} /></i>
+            </div>
+          ))}
+        </div>
+      </div>
       <div className="comparison-metrics">
         {metrics.map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
       </div>
@@ -782,14 +792,6 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
         </div>
       )}
       <div className="comparison-player">
-        <div className="size-bars" aria-label={t("compare.sizeBars")}>
-          {sizeBars.map(({ label, bytes }) => (
-            <div key={label}>
-              <span>{label}</span>
-              <i><b style={{ width: `${(bytes / maxBytes) * 100}%` }} /></i>
-            </div>
-          ))}
-        </div>
         <div className="ab-controls">
           <span>{t("compare.listen")}</span>
           <button className={`button-secondary ${playing === "original" ? "ab-active" : ""}`} onClick={() => void play("original")} disabled={!isTauri()}>{t("compare.graphOriginal")}</button>
@@ -803,6 +805,36 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
       </div>
     </>
   );
+}
+
+function AnimatedReduction({ value }: { value: number }) {
+  const { formatNumber } = useI18n();
+  const [displayValue, setDisplayValue] = useState(0);
+
+  useEffect(() => {
+    if (!Number.isFinite(value)) {
+      setDisplayValue(0);
+      return;
+    }
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setDisplayValue(value);
+      return;
+    }
+
+    setDisplayValue(0);
+    const startedAt = performance.now();
+    let frame = 0;
+    const update = (now: number) => {
+      const progress = Math.min(1, (now - startedAt) / 550);
+      const eased = 1 - (1 - progress) ** 3;
+      setDisplayValue(value * eased);
+      if (progress < 1) frame = requestAnimationFrame(update);
+    };
+    frame = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+
+  return <>{formatNumber(displayValue, { maximumFractionDigits: 1, minimumFractionDigits: 1 })} %</>;
 }
 
 const coverThumbCache = new Map<string, string>();
@@ -843,6 +875,9 @@ function AudioGraph({ label, data, tone }: { label: string; data?: AudioVisuals;
     const ratio = window.devicePixelRatio || 1;
     const width = canvas.clientWidth || 520;
     const height = 118;
+    const themeColors = getComputedStyle(document.documentElement);
+    const toneColor = themeColors.getPropertyValue(tone === "original" ? "--accent" : "--text-dim").trim();
+    const dividerColor = themeColors.getPropertyValue("--text-faint").trim();
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -850,24 +885,26 @@ function AudioGraph({ label, data, tone }: { label: string; data?: AudioVisuals;
 
     const waveHeight = 70;
     const center = waveHeight / 2;
-    context.fillStyle = tone === "original" ? "#8fb4e8" : "#c7f36b";
+    context.fillStyle = toneColor;
     const bar = width / data.peaks.length;
     data.peaks.forEach((peak, index) => {
       const amplitude = Math.max(0.5, peak * (center - 4));
       context.fillRect(index * bar, center - amplitude, Math.max(1, bar * 0.7), amplitude * 2);
     });
 
-    context.strokeStyle = "rgba(255,255,255,.08)";
+    context.strokeStyle = dividerColor;
+    context.globalAlpha = 0.28;
     context.beginPath();
     context.moveTo(0, waveHeight + 4);
     context.lineTo(width, waveHeight + 4);
     context.stroke();
+    context.globalAlpha = 1;
 
     const spectrumTop = waveHeight + 12;
     const spectrumHeight = height - spectrumTop;
     const gradient = context.createLinearGradient(0, spectrumTop + spectrumHeight, 0, spectrumTop);
-    gradient.addColorStop(0, tone === "original" ? "rgba(143,180,232,.25)" : "rgba(199,243,107,.25)");
-    gradient.addColorStop(1, tone === "original" ? "rgba(143,180,232,.85)" : "rgba(199,243,107,.85)");
+    gradient.addColorStop(0, toneColor);
+    gradient.addColorStop(1, toneColor);
     context.fillStyle = gradient;
     context.beginPath();
     context.moveTo(0, height);
@@ -878,7 +915,9 @@ function AudioGraph({ label, data, tone }: { label: string; data?: AudioVisuals;
     });
     context.lineTo(width, height);
     context.closePath();
+    context.globalAlpha = 0.28;
     context.fill();
+    context.globalAlpha = 1;
   }, [data, tone]);
 
   return (

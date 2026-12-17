@@ -5,7 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import { AnimatePresence, motion } from "framer-motion";
+import { createPortal } from "react-dom";
 import {
   AudioLines,
   ChartNoAxesCombined,
@@ -16,6 +16,7 @@ import {
   Library,
   ListMusic,
   Power,
+  Pin,
   RotateCcw,
   Search,
   Settings2,
@@ -158,6 +159,8 @@ const sectionLabels = Object.fromEntries(sections.map(({ id, labelKey }) => [id,
 const sectionDescriptions = Object.fromEntries(
   sections.map(({ id, descriptionKey }) => [id, descriptionKey]),
 ) as Record<Section, string>;
+const workSections = sections.filter(({ id }) => ["convert", "compare", "library"].includes(id));
+const toolSections = sections.filter(({ id }) => ["watermarks", "metadata", "covers", "duplicates"].includes(id));
 
 interface AppPaths {
   portable: boolean;
@@ -187,7 +190,6 @@ const onboardingStorageKey = "opusmate.seenOnboarding";
 const longTaskNotificationMs = 10_000;
 const shutdownDelaySeconds = 60;
 const libraryPageSize = 400;
-const libraryRowHeight = 58;
 const libraryViewportRows = 14;
 const defaultSelection: SelectionSummary = {
   paths: [],
@@ -242,10 +244,14 @@ async function sendTaskNotification(title: string, body: string) {
 function App() {
   const { t, translateMessage, formatNumber, formatBytes, locale, setPreference } = useI18n();
   const [section, setSection] = useState<Section>("library");
+  const [railPinned, setRailPinned] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorTarget, setInspectorTarget] = useState<HTMLDivElement | null>(null);
   const [folder, setFolder] = useState("");
   const [search, setSearch] = useState("");
   const [tracks, setTracks] = useState<Track[]>([]);
   const [selectedTrackPaths, setSelectedTrackPaths] = useState<string[]>([]);
+  const [libraryDensity, setLibraryDensity] = useState<"compact" | "comfortable">("compact");
   const [libraryFilter, setLibraryFilter] = useState("all");
   const [sortField, setSortField] = useState<TrackSortField>("title");
   const [sortAscending, setSortAscending] = useState(true);
@@ -379,6 +385,7 @@ function App() {
     });
   }, [libraryFilter, locale, search, sortAscending, sortField, tracks]);
 
+  const libraryRowHeight = libraryDensity === "compact" ? 50 : 64;
   const visibleTrackWindow = useMemo(() => {
     const start = Math.min(filteredTracks.length, Math.floor(tableScrollTop / libraryRowHeight));
     const end = Math.min(filteredTracks.length, start + libraryViewportRows);
@@ -388,7 +395,7 @@ function App() {
       top: start * libraryRowHeight,
       bottom: Math.max(0, (filteredTracks.length - end) * libraryRowHeight),
     };
-  }, [filteredTracks, tableScrollTop]);
+  }, [filteredTracks, libraryRowHeight, tableScrollTop]);
 
   function resetLibraryScroll() {
     if (libraryScroll.current) libraryScroll.current.scrollTop = 0;
@@ -1164,33 +1171,53 @@ function App() {
     : convertSources.length
       ? t("convert.queue", { count: convertSources.length }, convertSources.length)
       : t("convert.queueEmpty");
+  const shellTheme = appSettings?.theme ?? document.documentElement.dataset.themePreference ?? "system";
+
+  function changeShellTheme(theme: string) {
+    applyTheme(theme);
+    if (!appSettings || appSettings.theme === theme) return;
+    const next = { ...appSettings, theme };
+    setAppSettings(next);
+    if (isTauri()) {
+      void invoke("save_app_settings", { config: next }).catch((error: unknown) =>
+        announce("error", t("notice.settingsSaveError", { detail: translateMessage(error) })),
+      );
+    }
+  }
 
   return (
     <main className="app-shell">
-      <aside className="sidebar">
+      <aside className={`sidebar ${railPinned ? "is-pinned" : ""}`}>
         <div className="brand">
           <div className="brand-mark"><AudioLines size={21} /></div>
           <div><strong>{t("app.brand")}</strong><small>{t("app.tagline")}</small></div>
         </div>
-        <div className="side-label">{t("app.workspace")}</div>
         <nav aria-label={t("nav.aria")}>
-          {sections.map(({ id, icon: Icon }) => (
-            <button
-              className={`nav-item ${section === id ? "active" : ""}`}
-              key={id}
-              onClick={() => setSection(id)}
-              title={t(sectionLabels[id])}
-              aria-current={section === id ? "page" : undefined}
-            >
-              <Icon size={18} strokeWidth={1.8} />
-              <span>{t(sectionLabels[id])}</span>
-              {id === "library" && stats?.total ? (
-                <span className="nav-count">{formatNumber(stats.total)}</span>
-              ) : null}
-            </button>
-          ))}
+          <div className="nav-group">
+            <div className="side-label">{t("nav.group.work")}</div>
+            {workSections.map(({ id, icon: Icon }) => (
+              <button className={`nav-item ${section === id ? "active" : ""}`} key={id} onClick={() => setSection(id)} title={t(sectionLabels[id])} aria-current={section === id ? "page" : undefined}>
+                <Icon size={18} strokeWidth={1.8} /><span>{t(sectionLabels[id])}</span>
+                {id === "library" && stats?.total ? <span className="nav-count">{formatNumber(stats.total)}</span> : null}
+              </button>
+            ))}
+          </div>
+          <div className="nav-group">
+            <div className="side-label">{t("nav.group.tools")}</div>
+            {toolSections.map(({ id, icon: Icon }) => (
+              <button className={`nav-item ${section === id ? "active" : ""}`} key={id} onClick={() => setSection(id)} title={t(sectionLabels[id])} aria-current={section === id ? "page" : undefined}>
+                <Icon size={18} strokeWidth={1.8} /><span>{t(sectionLabels[id])}</span>
+              </button>
+            ))}
+          </div>
         </nav>
         <div className="sidebar-bottom">
+          <button className={`nav-item ${section === "settings" ? "active" : ""}`} onClick={() => setSection("settings")} title={t("nav.settings")} aria-current={section === "settings" ? "page" : undefined}>
+            <Settings2 size={18} strokeWidth={1.8} /><span>{t("nav.settings")}</span>
+          </button>
+          <button className="rail-pin" onClick={() => setRailPinned((pinned) => !pinned)} aria-label={t(railPinned ? "nav.unpin" : "nav.pin")} aria-pressed={railPinned}>
+            <Pin size={16} /><span>{t(railPinned ? "nav.unpin" : "nav.pin")}</span>
+          </button>
           <div className="storage-label">
             <span>{t("app.collection")}</span>
             <span>{t("app.tracks", { count: stats?.total ?? 0 }, stats?.total ?? 0)}</span>
@@ -1217,18 +1244,27 @@ function App() {
               </button>
             )}
             <button className="command-shortcut" onClick={() => { setCommandQuery(""); setCommandIndex(0); setCommandOpen(true); }}>Ctrl K</button>
+            <label className="theme-switch">
+              <span className="sr-only">{t("settings.theme")}</span>
+              <select value={shellTheme} onChange={(event) => changeShellTheme(event.target.value)} aria-label={t("settings.theme")}>
+                <option value="dark">{t("settings.theme.dark")}</option>
+                <option value="light">{t("settings.theme.light")}</option>
+                <option value="system">{t("settings.theme.system")}</option>
+              </select>
+            </label>
+            <button className={`inspector-toggle ${inspectorOpen ? "active" : ""}`} onClick={() => setInspectorOpen((open) => !open)} aria-label={t("nav.inspector")} aria-pressed={inspectorOpen}>
+              <Settings2 size={17} />
+            </button>
             <span className="selection-badge">
               <FileAudio2 size={15} /> {t("topbar.files", { count: selection.valid_files }, selection.valid_files)}
             </span>
           </div>
         </header>
 
+        <div className={`shell-content ${inspectorOpen ? "inspector-open" : ""}`} data-section={section}>
         <div className="page">
-          <motion.div
+          <div className="stage" data-section={section}
             key={section}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22 }}
           >
             <div className="page-heading">
               <div>
@@ -1236,19 +1272,14 @@ function App() {
                 <h1>{t(sectionLabels[section])}</h1>
                 <p className="subtitle">{t(sectionDescriptions[section])}</p>
               </div>
-              {section === "convert" && (
-                <button className="button-primary" onClick={convert} disabled={Boolean(activeJob)} aria-busy={Boolean(activeJob)}>
-                  {activeJob ? <span className="button-spinner" aria-hidden="true" /> : <AudioLines size={17} />}
-                  {activeJob ? t("convert.converting") : t("convert.start")}
-                </button>
-              )}
             </div>
 
-            {section !== "library" && (
+            {section !== "library" && section !== "settings" && (
               <SelectionPanel
                 summary={selection}
                 recentFolders={recentFolders}
                 busy={selectionBusy}
+                variant={section === "convert" ? "convert" : "default"}
                 onChooseFiles={() => void chooseFiles(true)}
                 onChooseFolder={() => void chooseFolder("source")}
                 onSelectRecent={(path) => void selectRecent(path)}
@@ -1336,9 +1367,12 @@ function App() {
                         placeholder={t("library.searchPlaceholder")}
                       />
                     </label>
+                    <button className="density-toggle" type="button" onClick={() => setLibraryDensity((value) => value === "compact" ? "comfortable" : "compact")} aria-pressed={libraryDensity === "comfortable"}>
+                      {libraryDensity === "compact" ? t("library.densityComfortable") : t("library.densityCompact")}
+                    </button>
                   </div>
                   <div
-                    className="table-scroll"
+                    className={`table-scroll library-table-scroll density-${libraryDensity}`}
                     ref={libraryScroll}
                     onScroll={(event) => {
                       const element = event.currentTarget;
@@ -1390,11 +1424,21 @@ function App() {
                       </div>
                     )}
                   </div>
+                  {selectedTrackPaths.length > 0 && (
+                    <div className="library-selection-bar" role="region" aria-label={t("library.selectionActions")}>
+                      <span>{t("library.selectedCount", { count: selectedTrackPaths.length }, selectedTrackPaths.length)}</span>
+                      <div>
+                        <button className="button-secondary" onClick={() => setSelectedTrackPaths([])}>{t("library.clearSelection")}</button>
+                        <button className="button-primary" onClick={() => workbenchPalette.current?.analyze()}>{t("library.analyzeSelection")}</button>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <FeatureWorkbench
                   section="library"
                   paths={selectedTrackPaths.length ? selectedTrackPaths : selection.paths}
                   settings={appSettings}
+                  inspectorTarget={inspectorTarget}
                   paletteRef={workbenchPalette}
                   onUndoAvailabilityChange={setUndoAvailable}
                   onNotice={announce}
@@ -1402,11 +1446,7 @@ function App() {
               </>
             ) : section === "convert" ? (
               <div className="convert-panel">
-                <div className="convert-intro">
-                  <div className="convert-icon"><AudioLines size={22} /></div>
-                  <div><strong>{t("convert.introTitle")}</strong><span>{t("convert.introSubtitle")}</span></div>
-                </div>
-                <div className="convert-fields">
+                {inspectorTarget && createPortal(<div className="convert-inspector-controls">
                   <PathField
                     label={t("convert.sourceLabel")}
                     value={sourceFieldValue}
@@ -1419,94 +1459,50 @@ function App() {
                     onChooseFiles={() => void chooseFiles(true)}
                     onChooseFolder={() => void chooseFolder("source")}
                   />
-                  <label className="output-mode">
-                    {t("convert.outputMode")}
-                    <select
-                      value={sameFolder ? "adjacent" : "custom"}
-                      onChange={(event) => {
-                        const nextSameFolder = event.target.value === "adjacent";
-                        setSameFolder(nextSameFolder);
-                        localStorage.setItem(sameFolderStorageKey, String(nextSameFolder));
-                      }}
-                    >
-                      <option value="adjacent">{t("convert.outputAdjacent")}</option>
-                      <option value="custom">{t("convert.outputCustom")}</option>
-                    </select>
-                  </label>
-                  {!sameFolder && (
-                    <PathField
-                      label={t("convert.outputFolderLabel")}
-                      value={outputFolder}
-                      placeholder={t("convert.outputFolderPlaceholder")}
-                      validation={pathValidation.output}
-                      picker="folder"
-                      onChange={(value) => {
-                        setOutputFolder(value);
-                        localStorage.setItem(outputStorageKey, value);
-                      }}
-                      onBlur={() => void validateField("output", outputFolder)}
-                      onChooseFolder={() => void chooseFolder("output")}
-                    />
-                  )}
-                  <p className="output-preview" title={outputPreview}>
-                    {t("convert.finalPath")} <code>{outputPreview}</code>
-                  </p>
-                  <label>
-                    {t("convert.format")}
-                    <select value={convertFormat} onChange={(event) => setConvertFormat(event.target.value)}>
-                      <option value="opus">Opus</option>
-                      <option value="mp3">MP3</option>
-                      <option value="aac">AAC</option>
-                      <option value="flac">FLAC</option>
-                    </select>
-                  </label>
-                  <label>
-                    {t("convert.quality")}
-                    <select value={bitrate} onChange={(event) => setBitrate(event.target.value)}>
-                      <option value="auto">{t("convert.qualityAuto")}</option>
-                      {[64, 96, 128, 160, 192, 256].map((rate) => <option key={rate} value={rate}>{rate} kbps</option>)}
-                      <option value="custom">{t("convert.qualityCustom")}</option>
-                    </select>
-                  </label>
-                  {bitrate === "custom" && (
-                    <label>
-                      {t("convert.customBitrate")}
-                      <input type="number" min={64} max={256} value={customBitrate} onChange={(event) => setCustomBitrate(Number(event.target.value))} />
-                    </label>
-                  )}
-                  <fieldset className="convert-options">
-                    <legend>{t("convert.options")}</legend>
-                    <label className="field-check">
-                      <input type="checkbox" checked={convertNormalize} disabled={convertFormat !== "opus"} onChange={(event) => setConvertNormalize(event.target.checked)} />
-                      {t("convert.normalize")}{convertFormat !== "opus" ? t("convert.opusOnly") : ""}
-                    </label>
-                    <label className="option-inline">
-                      {t("convert.lufs")}
-                      <input type="number" min={-30} max={-5} step={1} value={convertLufs} disabled={!convertNormalize || convertFormat !== "opus"} onChange={(event) => setConvertLufs(Number(event.target.value))} />
-                    </label>
-                    <label className="field-check">
-                      <input type="checkbox" checked={convertCleanTags} onChange={(event) => setConvertCleanTags(event.target.checked)} />
-                      {t("convert.cleanTags")}
-                    </label>
-                    <label className="field-check">
-                      <input type="checkbox" checked={convertCovers} onChange={(event) => setConvertCovers(event.target.checked)} />
-                      {t("convert.keepCovers")}
-                    </label>
-                    <label className="option-template">
-                      {t("convert.template")}
-                      <input value={convertTemplate} onChange={(event) => setConvertTemplate(event.target.value)} placeholder="{artist} - {title}" />
-                    </label>
-                    <label className="field-check">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(appSettings?.shutdown_on_finish)}
-                        disabled={!appSettings}
-                        onChange={(event) => void toggleShutdownOnFinish(event.target.checked)}
-                      />
-                      {t("convert.shutdownOnFinish")}
-                    </label>
-                  </fieldset>
-                </div>
+                  <div className="quality-control">
+                    <span className="inspector-label">{t("convert.quality")}</span>
+                    <div className="quality-presets" role="group" aria-label={t("convert.quality")}>
+                      {([["voice", 64], ["music", 128], ["high", 192], ["transparent", 256]] as const).map(([preset, rate]) => (
+                        <button className={bitrate === String(rate) ? "active" : ""} type="button" key={preset} aria-pressed={bitrate === String(rate)} onClick={() => setBitrate(String(rate))}>
+                          <span>{t("convert.quality." + preset)}</span><code>{rate} kbps</code>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <details className="advanced-options">
+                    <summary>{t("convert.advanced")}</summary>
+                    <div className="advanced-content">
+                      <label>{t("convert.format")}<select value={convertFormat} onChange={(event) => setConvertFormat(event.target.value)}>
+                        <option value="opus">Opus</option><option value="mp3">MP3</option><option value="aac">AAC</option><option value="flac">FLAC</option>
+                      </select></label>
+                      <label>{t("convert.quality")}<select value={bitrate} onChange={(event) => setBitrate(event.target.value)}>
+                        <option value="auto">{t("convert.qualityAuto")}</option>
+                        {[64, 96, 128, 160, 192, 256].map((rate) => <option key={rate} value={rate}>{rate} kbps</option>)}
+                        <option value="custom">{t("convert.qualityCustom")}</option>
+                      </select></label>
+                      {bitrate === "custom" && <label>{t("convert.customBitrate")}<input type="number" min={64} max={256} value={customBitrate} onChange={(event) => setCustomBitrate(Number(event.target.value))} /></label>}
+                      <label className="field-check"><input type="checkbox" checked={convertNormalize} disabled={convertFormat !== "opus"} onChange={(event) => setConvertNormalize(event.target.checked)} />{t("convert.normalize")}{convertFormat !== "opus" ? t("convert.opusOnly") : ""}</label>
+                      <label>{t("convert.lufs")}<input type="number" min={-30} max={-5} step={1} value={convertLufs} disabled={!convertNormalize || convertFormat !== "opus"} onChange={(event) => setConvertLufs(Number(event.target.value))} /></label>
+                      <label className="field-check"><input type="checkbox" checked={convertCleanTags} onChange={(event) => setConvertCleanTags(event.target.checked)} />{t("convert.cleanTags")}</label>
+                      <label className="field-check"><input type="checkbox" checked={convertCovers} onChange={(event) => setConvertCovers(event.target.checked)} />{t("convert.keepCovers")}</label>
+                      <label className="field-check"><input type="checkbox" checked={Boolean(appSettings?.shutdown_on_finish)} disabled={!appSettings} onChange={(event) => void toggleShutdownOnFinish(event.target.checked)} />{t("convert.shutdownOnFinish")}</label>
+                    </div>
+                  </details>
+                  <div className="inspector-divider" />
+                  <label className="output-mode">{t("convert.outputMode")}<select value={sameFolder ? "adjacent" : "custom"} onChange={(event) => {
+                    const nextSameFolder = event.target.value === "adjacent";
+                    setSameFolder(nextSameFolder);
+                    localStorage.setItem(sameFolderStorageKey, String(nextSameFolder));
+                  }}>
+                    <option value="adjacent">{t("convert.outputAdjacent")}</option><option value="custom">{t("convert.outputCustom")}</option>
+                  </select></label>
+                  {!sameFolder && <PathField label={t("convert.outputFolderLabel")} value={outputFolder} placeholder={t("convert.outputFolderPlaceholder")} validation={pathValidation.output} picker="folder" onChange={(value) => {
+                    setOutputFolder(value);
+                    localStorage.setItem(outputStorageKey, value);
+                  }} onBlur={() => void validateField("output", outputFolder)} onChooseFolder={() => void chooseFolder("output")} />}
+                  <p className="output-preview" title={outputPreview}>{t("convert.finalPath")} <code>{outputPreview}</code></p>
+                  <label className="filename-control">{t("convert.template")}<input value={convertTemplate} onChange={(event) => setConvertTemplate(event.target.value)} placeholder="{artist} - {title}" /></label>
+                </div>, inspectorTarget)}
                 {opusSourceCount > 0 && (
                   <p className="convert-hint">
                     {opusSourceCount === 1
@@ -1592,16 +1588,26 @@ function App() {
                 section={section}
                 paths={selection.paths}
                 settings={appSettings}
+                inspectorTarget={inspectorTarget}
                 paletteRef={workbenchPalette}
                 onUndoAvailabilityChange={setUndoAvailable}
                 onNotice={announce}
               />
             )}
-          </motion.div>
+          </div>
+        </div>
+        <aside className="inspector" aria-label={t("inspector.title")} aria-hidden={!inspectorOpen}>
+          <div className="inspector-heading">
+            <div><span className="eyebrow">{t("inspector.title")}</span><h2>{t(sectionLabels[section])}</h2></div>
+            <button className="icon-button" onClick={() => setInspectorOpen(false)} aria-label={t("nav.inspector")}><X size={16} /></button>
+          </div>
+          <p className="inspector-description">{t(sectionDescriptions[section])}</p>
+          <div className="inspector-content" ref={setInspectorTarget} />
+        </aside>
         </div>
       </section>
 
-      <TaskBar />
+      <TaskBar onPrimary={() => void convert()} canConvert={convertSources.length > 0 && !activeJob} />
 
       {shutdownSeconds !== null && (
         <div className="shutdown-banner" role="status">
@@ -1613,8 +1619,7 @@ function App() {
         </div>
       )}
 
-      <AnimatePresence>
-        {updateVisible && pendingUpdate && (
+      {updateVisible && pendingUpdate && (
           <UpdateNotice
             version={pendingUpdate.version}
             notes={pendingUpdate.body ?? ""}
@@ -1624,24 +1629,21 @@ function App() {
             onInstall={() => void installUpdate()}
             onLater={() => setUpdateVisible(false)}
           />
-        )}
-      </AnimatePresence>
+      )}
 
       {dragging && (
-        <AnimatePresence>
-          <motion.div className="drag-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <div className="drag-card">
-              <FileAudio2 size={28} />
-              <strong>{t("selection.dragTitle")}</strong>
-              <span>{t("selection.dragSubtitle")}</span>
-            </div>
-          </motion.div>
-        </AnimatePresence>
+        <div className="drag-overlay">
+          <div className="drag-card">
+            <FileAudio2 size={28} />
+            <strong>{t("selection.dragTitle")}</strong>
+            <span>{t("selection.dragSubtitle")}</span>
+          </div>
+        </div>
       )}
-      <AnimatePresence>
-        {commandOpen && (
-          <motion.div className="command-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={(event) => { if (event.target === event.currentTarget) setCommandOpen(false); }}>
-            <motion.div className="command-palette" initial={{ opacity: 0, y: -8, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6 }}>
+
+      {commandOpen && (
+          <div className="command-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setCommandOpen(false); }}>
+            <div className="command-palette">
               <label>
                 <Search size={17} />
                 <input
@@ -1674,14 +1676,13 @@ function App() {
                 <span>{t("command.enter")}</span>
                 <kbd>Esc</kbd>
               </footer>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {showGuide && (
-          <motion.div className="guide-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <motion.section className="guide-card" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+            </div>
+          </div>
+      )}
+
+      {showGuide && (
+          <div className="guide-overlay">
+            <section className="guide-card">
               <div className="guide-icon"><AudioLines size={22} /></div>
               <div className="eyebrow">{t("guide.eyebrow")}</div>
               <h2>{t("guide.title")}</h2>
@@ -1699,18 +1700,14 @@ function App() {
               <button className="button-primary" onClick={() => { localStorage.setItem(onboardingStorageKey, "true"); setShowGuide(false); }}>
                 {t("guide.start")}
               </button>
-            </motion.section>
-          </motion.div>
-        )}
-      </AnimatePresence>
-      <AnimatePresence>
-        {notice && (
-          <motion.div
+            </section>
+          </div>
+      )}
+
+      {notice && (
+          <div
             className={`toast toast-${notice.kind}`}
             role={notice.kind === "error" ? "alert" : "status"}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 10 }}
           >
             {notice.text}
             {notice.undo && (
@@ -1718,9 +1715,8 @@ function App() {
                 <RotateCcw size={14} /> {t("topbar.undo")}
               </button>
             )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+      )}
     </main>
   );
 }
@@ -1776,11 +1772,10 @@ const TrackRow = memo(function TrackRow({
   );
 });
 
-function TaskBar() {
-  const { t, translateMessage, formatNumber, formatBytes, formatDuration } = useI18n();
+function TaskBar({ onPrimary, canConvert }: { onPrimary: () => void; canConvert: boolean }) {
+  const { t, formatNumber, formatBytes, formatDuration } = useI18n();
   const [task, setTask] = useState<TaskEvent | null>(null);
   const [visible, setVisible] = useState(false);
-  const [stalled, setStalled] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
   useEffect(() => {
@@ -1819,52 +1814,34 @@ function TaskBar() {
     return () => window.clearTimeout(timer);
   }, [task?.jobId, task?.stage]);
 
-  // Si en 5 s no ha llegado el primer progreso numérico, mostramos la fase.
-  const hasProgress = Boolean(task && task.done > 0);
-  useEffect(() => {
-    if (!task || task.stage !== "running" || hasProgress) {
-      setStalled(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setStalled(true), 5000);
-    return () => window.clearTimeout(timer);
-  }, [hasProgress, task?.jobId, task?.stage]);
-
-  if (!visible || !task || task.stage !== "running") return null;
-  const current = task.current ? fileName(task.current) : "";
-  const step = t(task.step || "progress.preparing");
-  const detail = current || (stalled ? t("task.working", { step }) : step);
-  const taskName = t(task.task);
-  const summary = translateMessage(task.summary);
+  const running = Boolean(visible && task && task.stage === "running");
+  const percent = running && task ? Math.max(0, Math.min(100, task.percent)) : 0;
+  const taskName = running && task ? t(task.task) : t("transport.ready");
 
   return (
-    <div className="global-task" role="status" aria-live="polite">
-      <div className="global-task-head">
-        <span className="global-task-name"><AudioLines size={15} /> {taskName}</span>
-        <span className="global-task-count">
-          {formatNumber(task.done)} / {formatNumber(task.total)}
-          {" · "}{formatNumber(Math.round(task.percent))} %
-        </span>
-        <span className="global-task-eta">
-          {task.speedPerSecond > 0 ? `${formatBytes(task.speedPerSecond)}/s` : "—"}
-          {" · "}
-          {task.etaSeconds !== null
-            ? t("task.remaining", { duration: formatDuration(task.etaSeconds) })
-            : t("task.calculating")}
-        </span>
-        <button
-          className="global-task-cancel"
-          disabled={cancelling}
-          onClick={() => {
+    <div className={`transport-bar ${running ? "is-running" : ""}`} role="status" aria-live="polite">
+      <div className="transport-main">
+        <div className="transport-job"><AudioLines size={17} /><strong>{taskName}</strong></div>
+        <div className="transport-metrics">
+          {running && task ? <span>{formatNumber(task.done)} / {formatNumber(task.total)} · {formatNumber(Math.round(percent))}%</span> : <span>OpusMate</span>}
+          {running && task ? <span>{task.speedPerSecond > 0 ? `${formatBytes(task.speedPerSecond)}/s` : "—"}</span> : null}
+          {running && task ? <span>{task.etaSeconds !== null ? t("task.remaining", { duration: formatDuration(task.etaSeconds) }) : t("task.calculating")}</span> : null}
+        </div>
+        <button className="button-primary transport-primary" onClick={onPrimary} disabled={!canConvert || running} aria-busy={running}>
+          {running ? t("convert.converting") : t("convert.start")}
+        </button>
+        {running && task ? (
+          <button className="button-secondary transport-cancel" disabled={cancelling} onClick={() => {
             setCancelling(true);
             void invoke("cancel_operation", { jobId: task.jobId }).catch(() => setCancelling(false));
-          }}
-        >
-          <X size={14} /> {cancelling ? t("task.cancelling") : t("task.cancel")}
-        </button>
+          }}>
+            <X size={14} /> {cancelling ? t("task.cancelling") : t("task.cancel")}
+          </button>
+        ) : null}
       </div>
-      <div className="global-task-track"><i style={{ width: `${task.percent}%` }} /></div>
-      <span className="global-task-current" title={task.current || step}>{summary || detail}</span>
+      <div className="transport-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+        <i style={{ width: `${percent}%` }} />
+      </div>
     </div>
   );
 }

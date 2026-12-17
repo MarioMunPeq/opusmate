@@ -51,7 +51,9 @@ vista previa antes de tocar nada y cancelación real cuando algo tarda demasiado
 
 ## Demo y capturas
 
-![Demostración de OpusMate: elegir una carpeta, convertir a Opus y revisar el ahorro](docs/demo.gif)
+> Las capturas que siguen pertenecen a la interfaz de la versión 0.8.5. Se
+> actualizarán con imágenes del rediseño Analog Studio antes de publicar la
+> nueva versión; no representan el aspecto actual del árbol de trabajo.
 
 | Convertir | Marcas de agua |
 |:---:|:---:|
@@ -65,7 +67,7 @@ vista previa antes de tocar nada y cancelación real cuando algo tarda demasiado
 |:---:|
 | ![Editor de metadatos con autorrelleno, normalización y auditoría de campos](docs/screenshots/metadatos.png) |
 
-<!-- Sustituir docs/demo.gif y docs/screenshots/*.png por capturas reales antes de publicar. -->
+<!-- Actualizar docs/screenshots/*.png con capturas reales de Analog Studio antes de publicar. -->
 
 ## Qué hace y por qué
 
@@ -102,7 +104,7 @@ vista previa antes de tocar nada y cancelación real cuando algo tarda demasiado
 | **Herramientas** | Organización Artista/Álbum, listas M3U/M3U8, división CUE directa a Opus, copias de seguridad y restauración. |
 | **CLI** | Todos los flujos anteriores desde la terminal, con `--dry-run`, informes JSON/CSV y configuración persistente. |
 | **Idioma** | Interfaz en español e inglés, con cambio inmediato desde Ajustes; fechas, tamaños, números y plurales se adaptan al idioma. |
-| **Apariencia** | Estudio visual con tema Oscuro, Claro o Sistema, color de acento libre, cinco ambientes (Obsidiana, Grafito, Océano, Bosque y Arena), navegación amplia o compacta, densidad, ancho de contenido, bordes y resplandor ambiental. Se aplica al instante y se recuerda. |
+| **Apariencia** | Rediseño Analog Studio con tema Oscuro, Claro o Sistema, navegación lateral, área de trabajo con inspector, barra de transporte y tipografías locales. Respeta la preferencia del sistema para movimiento reducido. |
 | **Tema y comodidad** | Paleta de comandos `Ctrl+K`, atajos `Ctrl+,`, `Ctrl+O` y `Ctrl+1–8`, ajustes por herramienta recordados entre sesiones, notificación del sistema al terminar tareas de más de 10 s, opción de apagar el equipo al terminar (cancelable) y menú contextual «Convertir con OpusMate» en el Explorador de Windows. |
 
 ## Descarga e instalación
@@ -192,13 +194,13 @@ carpeta cuando OpusMate esté cerrado. Los datos de `data` se conservan.
 La vista previa muestra la ruta final antes de escribir nada. La barra global
 indica archivo actual, velocidad, tiempo restante y permite cancelar de verdad.
 
-En **Ajustes → Estudio visual** puedes cambiar el tema (Oscuro, Claro o
-Sistema), el color de acento, el ambiente, la navegación, la densidad, el ancho
-del contenido y los bordes; todo se aplica al instante. También puedes activar
-el menú contextual «Convertir con OpusMate» para archivos de audio y carpetas,
-y optar por **Apagar el equipo al terminar** una conversión (con cuenta atrás de
-60 s cancelable). Pulsa `Ctrl+K` para abrir la paleta de comandos con todas las
-acciones; los ajustes de cada herramienta se recuerdan entre sesiones.
+En **Ajustes** puedes elegir el tema Oscuro, Claro o Sistema y el idioma. La
+interfaz usa el diseño Analog Studio y sigue la preferencia del sistema para
+movimiento reducido. También puedes activar el menú contextual «Convertir con
+OpusMate» para archivos de audio y carpetas, y optar por **Apagar el equipo al
+terminar** una conversión (con cuenta atrás de 60 s cancelable). Pulsa `Ctrl+K`
+para abrir la paleta de comandos con todas las acciones; los ajustes de cada
+herramienta se recuerdan entre sesiones.
 
 ## CLI
 

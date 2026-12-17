@@ -1,6 +1,40 @@
 # Progreso de OpusMate
 
-Actualizado: 2026-12-14
+Actualizado: 2026-12-17
+
+## Rediseño visual Analog Studio (fases 0–5)
+
+Estado: **implementado en el árbol de trabajo; sin publicar ni cambiar la
+versión**. El sistema visual de 0.8.5 fue retirado y sustituido por una
+interfaz de tema cálido con rail lateral, stage/inspector, barra de transporte y
+pantallas renovadas. Se conserva solo el tema Oscuro / Claro / Sistema y el
+idioma; `opusmate.appearance` se limpia silenciosamente al iniciar.
+
+| Área | Estado | Resultado |
+|---|---|---|
+| Foundation y tipografía | Hecha | `tokens.css`, `base.css`, `components.css`; Space Grotesk, Inter y JetBrains Mono variables, autoalojadas en subset latin. |
+| Shell y Convertir | Hecha | Rail, inspector, barra global, paleta de comandos, tema y conversión rediseñados. |
+| Resto de pantallas | Hecha | Comparar, Biblioteca virtualizada, herramientas y Ajustes reorganizados. |
+| Pulido | Hecho | Estados de foco/disabled, movimiento reducido, contador de comparación, contraste de tokens AA y fuentes de UI desde 12 px. |
+| Documentación/capturas | Hecha | Roadmap, changelog, progreso y READMEs actualizados; las imágenes actuales se identifican como capturas históricas pendientes de refrescar. |
+
+Validación del rediseño:
+
+- `cargo fmt`, `cargo clippy -- -D warnings` y `cargo test`: correctos (107
+  pruebas Rust; ningún cambio de lógica de negocio).
+- Frontend: `npm run lint`, `npm run test:locales` y `npm run build`: correctos;
+  660 claves en paridad.
+- Build de producción: CSS 68,42 kB (12,32 kB gzip), JS 412,29 kB (118,97 kB
+  gzip) y fuentes locales 111,06 kB. Frente a fase 4: +5,09 kB sin comprimir
+  para CSS y JS (+0,80 kB gzip); sin nuevas dependencias.
+- El código evita `backdrop-filter`, blur grande y transiciones de layout; las
+  tablas largas siguen virtualizadas. La ejecución visual dentro de Tauri no se
+  verificó; las capturas del README aún no se han regenerado.
+
+Resumen del teardown: eliminados `AppearanceStudio.tsx`, `styles.css`, los
+campos/presets de apariencia y sus claves de traducción; las hojas nuevas son
+`tokens.css`, `base.css` y `components.css`. Se quitó Framer Motion; las fuentes
+se empaquetan localmente con `@fontsource-variable`.
 
 ## Alcance y decisiones
 
@@ -134,7 +168,11 @@ Pendiente de prueba manual:
 - Arrancar con el sistema en inglés y en otro idioma para comprobar la detección
   inicial (inglés frente a español).
 
-## Estudio visual 0.8.5
+## Estudio visual 0.8.5 (histórico; reemplazado por Analog Studio)
+
+La tabla siguiente conserva el registro de la implementación original de la
+release 0.8.5. Ya no describe el código actual: sus ajustes y persistencia de
+apariencia se eliminaron en el rediseño anotado arriba.
 
 | Elemento | Estado | Detalle |
 |---|---|---|
