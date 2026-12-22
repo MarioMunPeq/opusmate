@@ -1,10 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Check, File, FolderOpen, RefreshCw, RotateCcw, Save, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { applyTheme } from "../theme";
 import { AccessibleSelect } from "./AccessibleSelect";
+import { FilenamePresets } from "./FilenamePresets";
 
 export interface AppSettings {
   bitrate_kbps: number;
@@ -49,6 +50,7 @@ const defaults: AppSettings = {
 export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: SettingsPanelProps) {
   const { t, translateMessage, setPreference } = useI18n();
   const [settings, setSettings] = useState(defaults);
+  const templateBeforeOriginal = useRef(defaults.filename_template);
   const [busy, setBusy] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [contextMenuEnabled, setContextMenuEnabled] = useState(false);
@@ -70,6 +72,7 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
     void invoke<AppSettings>("load_app_settings")
       .then((loaded) => {
         setSettings(loaded);
+        if (loaded.filename_template !== "{original}") templateBeforeOriginal.current = loaded.filename_template || defaults.filename_template;
         setPreference(loaded.language);
       })
       .catch((error: unknown) => onNotice("error", t("notice.settingsLoadError", { detail: translateMessage(error) })));
@@ -216,8 +219,18 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
         </label>
         <label>
           {t("settings.template")}
-          <input value={settings.filename_template} onChange={(event) => update("filename_template", event.target.value)} />
+          <AccessibleSelect value={settings.filename_template === "{original}" ? "original" : "template"} onChange={(value) => {
+            if (value === "original") {
+              if (settings.filename_template !== "{original}") templateBeforeOriginal.current = settings.filename_template;
+              update("filename_template", "{original}");
+            } else {
+              update("filename_template", templateBeforeOriginal.current || defaults.filename_template);
+            }
+          }} ariaLabel={t("settings.template")} options={[{ value: "original", label: t("convert.nameOriginal") }, { value: "template", label: t("convert.nameTemplate") }]} />
+          {settings.filename_template !== "{original}" && <input value={settings.filename_template} onChange={(event) => { templateBeforeOriginal.current = event.target.value; update("filename_template", event.target.value); }} placeholder="{artist} - {title}" />}
+          {settings.filename_template !== "{original}" && <small className="template-help">{t("convert.templateHelp")}</small>}
         </label>
+        {settings.filename_template !== "{original}" && <FilenamePresets value={settings.filename_template} onChange={(template) => { templateBeforeOriginal.current = template; update("filename_template", template); }} />}
         <SettingsPath label={t("settings.outputFolder")} value={settings.output_directory ?? ""} folder onChange={(value) => update("output_directory", value || null)} onChoose={() => void choosePath("output_directory", true)} />
         <SettingsPath label={t("settings.ffmpeg")} value={settings.ffmpeg_path ?? ""} onChange={(value) => update("ffmpeg_path", value || null)} onChoose={() => void choosePath("ffmpeg_path", false, ["exe"])} />
         <SettingsPath label={t("settings.rules")} value={settings.rules_path ?? ""} onChange={(value) => update("rules_path", value || null)} onChoose={() => void choosePath("rules_path", false, ["toml"])} />

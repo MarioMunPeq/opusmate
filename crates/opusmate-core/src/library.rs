@@ -163,6 +163,10 @@ pub fn scan_library_with_progress(
             Ok(PreparedFile { item, indexed })
         })
         .collect::<Result<Vec<_>>>()?;
+    let present_paths = prepared
+        .iter()
+        .map(|entry| entry.item.path_key.clone())
+        .collect::<HashSet<_>>();
 
     progress.stage("progress.savingIndex");
     for chunk in prepared.chunks(256) {
@@ -220,6 +224,24 @@ pub fn scan_library_with_progress(
                 )?;
                 summary.added += 1;
             }
+        }
+        transaction.commit()?;
+    }
+    let root_path = crate::paths::canonical_or_original(root);
+    let stale_paths = {
+        let mut statement = connection.prepare("SELECT path FROM files")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|path| {
+                PathBuf::from(path).starts_with(&root_path) && !present_paths.contains(path)
+            })
+            .collect::<Vec<_>>()
+    };
+    if !stale_paths.is_empty() {
+        let transaction = connection.transaction()?;
+        for path in stale_paths {
+            transaction.execute("DELETE FROM files WHERE path = ?1", [&path])?;
         }
         transaction.commit()?;
     }
@@ -644,6 +666,24 @@ mod tests {
         let third = scan_library(&music, &database).unwrap();
         assert_eq!(third.updated, 1);
         assert_eq!(third.added, 0);
+    }
+
+    #[test]
+    fn scan_removes_files_that_were_deleted_from_the_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let music = temp.path().join("music");
+        std::fs::create_dir_all(&music).unwrap();
+        let track = music.join("track.mp3");
+        let database = temp.path().join("library.sqlite3");
+        std::fs::write(&track, b"fixture").unwrap();
+
+        scan_library(&music, &database).unwrap();
+        assert_eq!(library_stats(&database).unwrap().total, 1);
+        std::fs::remove_file(track).unwrap();
+        scan_library(&music, &database).unwrap();
+
+        assert_eq!(library_stats(&database).unwrap().total, 0);
+        assert!(list_library(&database, None, 10).unwrap().is_empty());
     }
 
     #[test]

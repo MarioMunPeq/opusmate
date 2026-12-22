@@ -113,11 +113,14 @@ mod tests {
     use super::*;
 
     fn temporary_directory() -> PathBuf {
+        static NEXT_TEMP_DIRECTORY: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("opusmate-storage-{unique}"));
+        let sequence = NEXT_TEMP_DIRECTORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("opusmate-storage-{unique}-{sequence}"));
         std::fs::create_dir_all(&path).unwrap();
         path
     }

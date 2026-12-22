@@ -1,6 +1,44 @@
 # Progreso de OpusMate
 
-Actualizado: 2026-12-17
+Actualizado: 2026-12-22
+
+## Personalización y biblioteca (en curso)
+
+- El conversor permite conservar el nombre original o elegir una plantilla; se
+  incluyen formatos rápidos por título, pista/título, pista/artista/título,
+  artista/título y artista/álbum/título. La plantilla se recuerda entre
+  sesiones; la ayuda incluye campos avanzados y formato de número de pista.
+  La vista previa usa el destino real; en navegador sin Tauri muestra un ejemplo.
+- «Solo convertir a Opus» conserva el nombre base, las etiquetas y la carátula,
+  y desactiva la normalización de volumen y la limpieza.
+- Los formatos de nombre propios se guardan en el equipo, se pueden aplicar
+  desde Convertir o Ajustes y se pueden quitar; el límite es de 20 formatos.
+- Los perfiles de conversión guardan hasta 20 combinaciones completas de
+  formato, calidad, normalización, limpieza de etiquetas, carátulas, nombre y
+  destino; se aplican desde un desplegable cerrado por defecto.
+- Con una carpeta de salida personalizada, se puede conservar la estructura de
+  subcarpetas del directorio de origen; la vista previa aplica la misma regla.
+- Los escaneos de Biblioteca eliminan las entradas de archivos ausentes dentro
+  de la carpeta analizada; al abrir, se vuelve a escanear incrementalmente la
+  última carpeta y hasta otras siete carpetas recientes, secuencialmente. Las
+  raíces que no están disponibles se omiten sin purgar sus registros. Un
+  escaneo manual añade su raíz a la lista para la siguiente apertura.
+- La vista previa del nombre aplica el formato de pista con ceros (`{track:03}`)
+  igual que el backend. Los nombres de presets largos se recortan y el formulario
+  de guardado se ajusta al ancho disponible.
+- Al preferir movimiento reducido se desactivan animaciones, transiciones y
+  desplazamiento suave en toda la interfaz.
+- La interfaz actual se ejecutó en la ventana Tauri y se inspeccionaron
+  Convertir, Ajustes y la Biblioteca vacía; la conversión completa queda sin
+  validar manualmente porque la inspección no usó archivos de audio del usuario.
+  Continúa el pulido visual más amplio y la ampliación de personalización.
+- En una ejecución apareció un aviso SQLite `unable to open database file` al
+  cargar la Biblioteca. Se serializó la inicialización de estadísticas y la
+  publicación de la ruta para evitar lecturas concurrentes al primer arranque;
+  queda pendiente confirmar el arreglo en runtime, sin abrir otra ventana.
+- El refresco automático cubre hasta ocho carpetas recientes por apertura; el
+  coste de arranque con bibliotecas grandes queda pendiente de medir con una
+  biblioteca de prueba representativa.
 
 ## Rediseño visual Analog Studio (fases 0–5)
 
@@ -19,16 +57,23 @@ idioma; `opusmate.appearance` se limpia silenciosamente al iniciar.
 
 Validación del rediseño:
 
-- `cargo fmt`, `cargo clippy -- -D warnings` y `cargo test`: correctos (107
-  pruebas Rust; ningún cambio de lógica de negocio).
-- Frontend: `npm run lint`, `npm run test:locales` y `npm run build`: correctos;
-  660 claves en paridad.
+- Validación original del rediseño: 107 pruebas Rust correctas, antes de añadir
+  las mejoras actuales de personalización y sincronización de Biblioteca.
+- Última verificación de personalización/Biblioteca: `cargo fmt --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test
+  --workspace --no-fail-fast` correctos (112 pruebas Rust entre unitarias e
+  integración). Frontend: `npm run lint` y `npm run build` correctos; 681 claves
+  en paridad. `git diff --check` correcto.
+- En la build actual el CSS es 90,80 kB (15,78 kB gzip) y el JS 432,92 kB
+  (124,25 kB gzip), con 111,06 kB de fuentes locales. El selector de perfiles
+  añade 0,31 kB de CSS y 4,16 kB de JS frente a la build anterior.
 - Build de producción: CSS 68,42 kB (12,32 kB gzip), JS 412,29 kB (118,97 kB
   gzip) y fuentes locales 111,06 kB. Frente a fase 4: +5,09 kB sin comprimir
   para CSS y JS (+0,80 kB gzip); sin nuevas dependencias.
 - El código evita `backdrop-filter`, blur grande y transiciones de layout; las
-  tablas largas siguen virtualizadas. La ejecución visual dentro de Tauri no se
-  verificó; las capturas del README aún no se han regenerado.
+  tablas largas siguen virtualizadas. Las pantallas principales se inspeccionaron
+  en Tauri; la captura específica del editor de formatos guardados y la
+  conversión con audio quedan pendientes.
 
 Resumen del teardown: eliminados `AppearanceStudio.tsx`, `styles.css`, los
 campos/presets de apariencia y sus claves de traducción; las hojas nuevas son
@@ -329,11 +374,15 @@ domina el tiempo de conversión.
 
 ## Última validación
 
-- `cargo test --workspace`: 88 core + 3 integración de cancelación + 1 de
-  conversión sin `ffprobe` + 5 CLI + 10 app (v0.8.5), todo correcto.
+- `cargo test --workspace`: 90 core + 3 integración de cancelación + 1 de
+  conversión sin `ffprobe` + 5 CLI + 13 app, todo correcto.
 - `cargo clippy --workspace --all-targets -- -D warnings`: correcto.
 - `cargo fmt --all -- --check`: correcto.
-- `npm run lint` y `npm run build`: correctos; paridad de 678 claves.
+- `npm run lint` y `npm run build`: correctos; paridad de 681 claves.
+- Último bundle frontend: CSS 90,98 kB (15,81 kB gzip), JS 433,25 kB
+  (124,36 kB gzip). El proyecto no configura una suite de tests frontend.
+- No se repitió la inspección visual en ventana Tauri durante esta ronda para
+  limitar el uso del equipo; el resultado visual final queda pendiente.
 - Flujo de marcas de agua, conversión, comparación y metadatos verificado con una
   copia temporal de los 13 MP3 reales, sin ffprobe en la ruta de conversión.
 - `cargo check -p opusmate-app` funciona sin los recursos de FFmpeg: `build.rs`

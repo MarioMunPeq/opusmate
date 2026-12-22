@@ -256,6 +256,17 @@ mod tests {
     }
 
     #[test]
+    fn original_name_template_keeps_the_source_stem() {
+        let result = render_filename(
+            "{original}",
+            &TrackMetadata::default(),
+            Path::new("03 - Mi canción_spotdown.org.mp3"),
+        )
+        .unwrap();
+        assert_eq!(result, "03 - Mi canción_spotdown.org");
+    }
+
+    #[test]
     fn rejects_unknown_template_fields() {
         let error = render_filename(
             "{unknown}",

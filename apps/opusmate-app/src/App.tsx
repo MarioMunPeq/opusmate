@@ -33,6 +33,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { PathField, SelectionPanel, type SelectionSummary } from "./components/SelectionControls";
 import { AccessibleSelect } from "./components/AccessibleSelect";
 import { FeatureWorkbench, type WorkbenchPalette } from "./components/FeatureWorkbench";
+import { FilenamePresets } from "./components/FilenamePresets";
+import { ConversionPresets } from "./components/ConversionPresets";
 import { SettingsPanel, type AppSettings } from "./components/SettingsPanel";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { isMessage, useI18n, type Message } from "./i18n";
@@ -189,6 +191,8 @@ const folderStorageKey = "opusmate.recentFolders";
 const sourceFolderStorageKey = "opusmate.lastSourceFolder";
 const outputStorageKey = "opusmate.outputFolder";
 const sameFolderStorageKey = "opusmate.sameFolder";
+const preserveSubfoldersStorageKey = "opusmate.preserveOutputStructure";
+const filenameTemplateStorageKey = "opusmate.filenameTemplate";
 const onboardingStorageKey = "opusmate.seenOnboarding";
 const longTaskNotificationMs = 10_000;
 const shutdownDelaySeconds = 60;
@@ -211,6 +215,24 @@ function storedFolders(): string[] {
   }
 }
 
+function startupFolders(primary: string): string[] {
+  const candidates: Array<{ path: string; key: string }> = [];
+  const seen = new Set<string>();
+  for (const path of [primary, ...storedFolders()]) {
+    const folder = path.trim();
+    const key = folder.replaceAll("/", "\\").replace(/\\+$/, "").toLocaleLowerCase();
+    if (!folder || seen.has(key)) continue;
+    seen.add(key);
+    candidates.push({ path: folder, key });
+  }
+  return candidates
+    .filter(({ key }, index) => !candidates.some((candidate, otherIndex) =>
+      index !== otherIndex && key.startsWith(`${candidate.key}\\`),
+    ))
+    .slice(0, 8)
+    .map(({ path }) => path);
+}
+
 function parentPath(path: string): string {
   const index = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
   return index > 0 ? path.slice(0, index) : path.slice(0, Math.max(index + 1, 0));
@@ -219,6 +241,25 @@ function parentPath(path: string): string {
 function fileName(path: string): string {
   const index = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
   return path.slice(index + 1);
+}
+
+function templatePreview(template: string, sourcePath: string, examples: Record<string, string>): string {
+  if (template === "{original}") {
+    const name = fileName(sourcePath);
+    const extension = name.lastIndexOf(".");
+    return extension > 0 ? name.slice(0, extension) : name;
+  }
+  return template
+    .replace(/\{([a-z_]+)(?::([^{}]+))?\}/g, (_match, field: string, spec?: string) => {
+      const value = examples[field];
+      if (value === undefined) return `{${field}}`;
+      if (field !== "track" || !spec) return value;
+      const number = Number(value.trim().split("/")[0]);
+      const width = Math.min(150, Number.parseInt(spec.trim().replace(/d$/, ""), 10) || 0);
+      return Number.isInteger(number) && width > 0 ? String(number).padStart(width, "0") : value;
+    })
+    .replace(/[\\/:*?"<>|]/g, "-")
+    .trim() || examples.file;
 }
 
 function parentDir(path: string): string {
@@ -252,7 +293,7 @@ function App() {
   const [windowVisible, setWindowVisible] = useState(() => document.visibilityState === "visible");
   const sidebarRef = useRef<HTMLElement>(null);
   const [inspectorTarget, setInspectorTarget] = useState<HTMLDivElement | null>(null);
-  const [folder, setFolder] = useState("");
+  const [folder, setFolder] = useState(() => localStorage.getItem(sourceFolderStorageKey) ?? "");
   const [search, setSearch] = useState("");
   const [tracks, setTracks] = useState<Track[]>([]);
   const [selectedTrackPaths, setSelectedTrackPaths] = useState<string[]>([]);
@@ -275,6 +316,7 @@ function App() {
   const [convertSource, setConvertSource] = useState("");
   const [outputFolder, setOutputFolder] = useState(localStorage.getItem(outputStorageKey) ?? "");
   const [sameFolder, setSameFolder] = useState(localStorage.getItem(sameFolderStorageKey) !== "false");
+  const [preserveSubfolders, setPreserveSubfolders] = useState(localStorage.getItem(preserveSubfoldersStorageKey) === "true");
   const [convertFormat, setConvertFormat] = useState("opus");
   const [bitrate, setBitrate] = useState("128");
   const [customBitrate, setCustomBitrate] = useState(160);
@@ -282,7 +324,11 @@ function App() {
   const [convertCleanTags, setConvertCleanTags] = useState(true);
   const [convertCovers, setConvertCovers] = useState(true);
   const [convertLufs, setConvertLufs] = useState(-18);
-  const [convertTemplate, setConvertTemplate] = useState("{artist} - {title}");
+  const savedFilenameTemplate = useRef(localStorage.getItem(filenameTemplateStorageKey));
+  const [convertTemplate, setConvertTemplate] = useState(() => savedFilenameTemplate.current ?? "{artist} - {title}");
+  const [resolvedOutputPreview, setResolvedOutputPreview] = useState("");
+  const customTemplate = useRef(savedFilenameTemplate.current && savedFilenameTemplate.current !== "{original}" ? savedFilenameTemplate.current : "{artist} - {title}");
+  const outputPreviewRequest = useRef(0);
   const [activeJob, setActiveJob] = useState("");
   const [shutdownSeconds, setShutdownSeconds] = useState<number | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
@@ -292,6 +338,7 @@ function App() {
   const [updateDownloading, setUpdateDownloading] = useState(false);
   const [updateProgress, setUpdateProgress] = useState(0);
   const [database, setDatabase] = useState("");
+  const [libraryReady, setLibraryReady] = useState(false);
   const [resultPath, setResultPath] = useState("");
   const [conversionReport, setConversionReport] = useState<ConversionReport | null>(null);
   const [selection, setSelection] = useState<SelectionSummary>(defaultSelection);
@@ -308,7 +355,11 @@ function App() {
   const pageScroll = useRef<HTMLDivElement>(null);
   const startupPathsRequest = useRef<Promise<string[]> | null>(null);
   const startupPathsApplied = useRef(false);
+  const startupLibraryScanStarted = useRef(false);
+  const startupFolderList = useRef<string[] | null>(null);
+  if (startupFolderList.current === null) startupFolderList.current = startupFolders(folder);
   const workbenchPalette = useRef<WorkbenchPalette | null>(null);
+  const previewSourcePath = selection.paths[0] ?? convertSource.trim();
 
   const errorText = useCallback(
     (error: unknown) => {
@@ -341,7 +392,10 @@ function App() {
     setConvertCleanTags(settings.clean_tags);
     setConvertCovers(settings.copy_covers);
     setConvertLufs(settings.target_lufs);
-    setConvertTemplate(settings.filename_template || "{artist} - {title}");
+    const savedTemplate = savedFilenameTemplate.current ?? settings.filename_template;
+    const template = savedTemplate || "{artist} - {title}";
+    setConvertTemplate(template);
+    if (template !== "{original}") customTemplate.current = template;
     setPreference(settings.language);
   }, [setPreference]);
 
@@ -521,12 +575,7 @@ function App() {
     void listen<TaskEvent>("task-progress", (event) => {
       if (!active) return;
       const payload = event.payload;
-      const shell = document.querySelector<HTMLElement>(".app-shell");
-      if (payload.stage === "running") {
-        shell?.style.setProperty("--task-progress", String(Math.max(0, Math.min(100, payload.percent)) / 100));
-        return;
-      }
-      shell?.style.removeProperty("--task-progress");
+      if (payload.stage === "running") return;
       setBusy(false);
       const suppressZeroWarning = isMessage(payload.summary) && payload.summary.key === "analysis.corrupt" && Number(payload.summary.count ?? payload.summary.params?.count ?? 0) === 0;
       const summary = suppressZeroWarning ? "" : translateMessage(payload.summary);
@@ -618,30 +667,103 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [announce, applySettings]);
 
+  useEffect(() => {
+    if (!isTauri() || !previewSourcePath || (!sameFolder && !outputFolder.trim())) {
+      setResolvedOutputPreview("");
+      return;
+    }
+    const requestId = ++outputPreviewRequest.current;
+    let active = true;
+    setResolvedOutputPreview("");
+    const timer = window.setTimeout(() => {
+      void invoke<string>("preview_conversion_destination", {
+        source: previewSourcePath,
+        sourcePaths: selection.paths.length > 0 ? selection.paths : [previewSourcePath],
+        sourceDirectories: selection.selected_directories,
+        outputDirectory: outputFolder,
+        sameFolder,
+        preserveSubfolders,
+        format: convertFormat,
+        filenameTemplate: convertTemplate,
+        cleanTags: convertCleanTags,
+      })
+        .then((path) => {
+          if (active && requestId === outputPreviewRequest.current) setResolvedOutputPreview(path);
+        })
+        .catch(() => {
+          if (active && requestId === outputPreviewRequest.current) setResolvedOutputPreview("");
+        });
+    }, 140);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [convertCleanTags, convertFormat, convertTemplate, outputFolder, previewSourcePath, preserveSubfolders, sameFolder, selection.paths, selection.selected_directories]);
+
+  useEffect(() => {
+    localStorage.setItem(filenameTemplateStorageKey, convertTemplate);
+    if (convertTemplate !== "{original}") customTemplate.current = convertTemplate;
+  }, [convertTemplate]);
+
   // Rutas de datos: `./data` en modo portátil o AppData en instalación normal.
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
     void invoke<AppPaths>("app_paths")
-      .then((paths) => {
+      .then(async (paths) => {
+        // Inicializa el esquema antes de publicar la ruta: así la primera carga
+        // de pistas y el escaneo de inicio no compiten con la apertura inicial.
+        try {
+          const nextStats = await invoke<LibraryStats>("get_library_stats", { database: paths.database });
+          if (active) setStats(nextStats);
+        } catch {
+          if (active) setStats(null);
+        }
         if (active) {
           setDatabase(paths.database);
           setPortable(paths.portable);
         }
-        // Las estadísticas se cargan en segundo plano; la tabla no espera.
-        void invoke<LibraryStats>("get_library_stats", { database: paths.database })
-          .then((nextStats) => {
-            if (active) setStats(nextStats);
-          })
-          .catch(() => {
-            if (active) setStats(null);
-          });
       })
       .catch((error: unknown) => announce("error", t("notice.dataFolderError", { detail: errorText(error) })));
     return () => {
       active = false;
     };
   }, [announce]);
+
+  // Reindexa carpetas recientes en serie al abrir. Cada escaneo es incremental
+  // y purga solo su raíz si está disponible; una unidad desconectada se conserva.
+  useEffect(() => {
+    if (!isTauri() || !database || startupLibraryScanStarted.current) return;
+    startupLibraryScanStarted.current = true;
+    const roots = startupFolderList.current ?? [];
+    if (roots.length === 0) {
+      setLibraryReady(true);
+      return;
+    }
+    setBusy(true);
+    void (async () => {
+      for (const root of roots) {
+        try {
+          await invoke<ScanSummary>("scan_music_library", {
+            jobId: crypto.randomUUID(),
+            folder: root,
+            database,
+          });
+        } catch {
+          // Una carpeta ausente o desconectada no invalida las demás.
+        }
+      }
+      try {
+        const nextStats = await invoke<LibraryStats>("get_library_stats", { database });
+        setStats(nextStats);
+      } catch {
+        setStats(null);
+      } finally {
+        setLibraryReady(true);
+        setBusy(false);
+      }
+    })();
+  }, [database]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -672,10 +794,10 @@ function App() {
   }, [commandOpen]);
 
   useEffect(() => {
-    if (!database) return;
+    if (!database || !libraryReady) return;
     const timer = window.setTimeout(() => void loadTrackPage(search, 0, false), 220);
     return () => window.clearTimeout(timer);
-  }, [database, loadTrackPage, search]);
+  }, [database, libraryReady, loadTrackPage, search]);
 
   const rememberFolder = useCallback((path: string) => {
     setRecentFolders((current) => {
@@ -974,6 +1096,7 @@ function App() {
         folder: folder.trim(),
         database,
       });
+      rememberFolder(folder.trim());
       const nextStats = await invoke<LibraryStats>("get_library_stats", { database });
       setStats(nextStats);
       setSearch("");
@@ -1027,8 +1150,10 @@ function App() {
         jobId,
         options: {
           sources,
+          sourceDirectories: selection.selected_directories,
           outputDirectory: outputFolder,
           sameFolder,
+          preserveSubfolders,
           format: convertFormat,
           quality: bitrate === "custom" ? String(customBitrate) : bitrate,
           targetLufs: convertLufs,
@@ -1176,8 +1301,11 @@ function App() {
     ? convertSources.filter((path) => path.toLocaleLowerCase().endsWith(".opus")).length
     : 0;
   const outputExtension = convertFormat === "aac" ? "m4a" : convertFormat;
-  const outputExampleName = `${convertTemplate.trim() || "{artist} - {title}"}.${outputExtension}`;
-  const outputPreview = convertSources.length > 0
+  const outputExampleName = `${templatePreview(convertTemplate.trim() || "{artist} - {title}", convertSources[0] ?? "file.mp3", {
+    artist: t("convert.preview.artist"), artist_full: t("convert.preview.artist"), albumartist: t("convert.preview.artist"), primary_artist: t("convert.preview.artist"),
+    title: t("convert.preview.title"), album: t("convert.preview.album"), track: t("convert.preview.track"), disc: "1", year: "2024", genre: t("convert.preview.genre"), featuring: t("convert.preview.featuring"), file: t("convert.preview.file"),
+  })}.${outputExtension}`;
+  const fallbackOutputPreview = convertSources.length > 0
     ? sameFolder
       ? `${parentDir(convertSources[0])}\\opus\\${outputExampleName}`
       : `${outputFolder.trim() || "…"}\\${outputExampleName}`
@@ -1186,6 +1314,7 @@ function App() {
       : outputFolder.trim()
         ? `${outputFolder.trim()}\\${outputExampleName}`
         : t("convert.chooseOutputHint");
+  const outputPreview = resolvedOutputPreview || fallbackOutputPreview;
   const loadedMeta = `${t("library.loaded", { count: filteredTracks.length }, filteredTracks.length)}${
     stats ? t("library.totalSuffix", { count: stats.total }, stats.total) : ""
   }${loadingTracks ? t("library.loading") : ""}${
@@ -1455,12 +1584,56 @@ function App() {
                       ))}
                     </div>
                   </div>
+                  <button className="convert-quick-mode" type="button" onClick={() => {
+                    setConvertFormat("opus");
+                    setBitrate("128");
+                    setConvertNormalize(false);
+                    setConvertCleanTags(false);
+                    setConvertCovers(true);
+                    if (convertTemplate !== "{original}") customTemplate.current = convertTemplate;
+                    setConvertTemplate("{original}");
+                  }}>
+                    <span>{t("convert.quickOpus")}</span>
+                    <small>{t("convert.quickOpusHint")}</small>
+                  </button>
+                  <ConversionPresets
+                    value={{
+                      format: convertFormat,
+                      bitrate,
+                      customBitrate,
+                      normalize: convertNormalize,
+                      cleanTags: convertCleanTags,
+                      copyCovers: convertCovers,
+                      targetLufs: convertLufs,
+                      filenameTemplate: convertTemplate,
+                      sameFolder,
+                      outputFolder,
+                      preserveSubfolders,
+                    }}
+                    onApply={(profile) => {
+                      setConvertFormat(profile.format);
+                      setBitrate(profile.bitrate);
+                      setCustomBitrate(profile.customBitrate);
+                      setConvertNormalize(profile.normalize);
+                      setConvertCleanTags(profile.cleanTags);
+                      setConvertCovers(profile.copyCovers);
+                      setConvertLufs(profile.targetLufs);
+                      customTemplate.current = profile.filenameTemplate === "{original}" ? customTemplate.current : profile.filenameTemplate;
+                      setConvertTemplate(profile.filenameTemplate);
+                      setSameFolder(profile.sameFolder);
+                      setOutputFolder(profile.outputFolder);
+                      setPreserveSubfolders(profile.preserveSubfolders);
+                      localStorage.setItem(sameFolderStorageKey, String(profile.sameFolder));
+                      localStorage.setItem(outputStorageKey, profile.outputFolder);
+                      localStorage.setItem(preserveSubfoldersStorageKey, String(profile.preserveSubfolders));
+                    }}
+                  />
                   <details className="advanced-options">
                       <summary>{t("convert.advanced")}<ChevronDown size={15} aria-hidden="true" /></summary>
                     <div className="advanced-content">
                       <label>{t("convert.format")}<AccessibleSelect value={convertFormat} onChange={setConvertFormat} ariaLabel={t("convert.format")} options={["opus", "mp3", "aac", "flac"].map((value) => ({ value, label: value.toUpperCase() }))} /></label>
                       <label>{t("convert.quality")}<AccessibleSelect value={bitrate} onChange={setBitrate} ariaLabel={t("convert.quality")} options={[{ value: "auto", label: t("convert.qualityAuto") }, ...[64, 96, 128, 160, 192, 256].map((rate) => ({ value: String(rate), label: `${rate} kbps` })), { value: "custom", label: t("convert.qualityCustom") }]} /></label>
-                      {bitrate === "custom" && <label>{t("convert.customBitrate")}<input type="number" min={64} max={256} value={customBitrate} onChange={(event) => setCustomBitrate(Number(event.target.value))} /></label>}
+                      {bitrate === "custom" && <label>{t("convert.customBitrate")}<input type="number" min={64} max={256} step={1} value={customBitrate} onChange={(event) => setCustomBitrate(Number(event.target.value))} /></label>}
                       <label className="field-check"><input type="checkbox" checked={convertNormalize} disabled={convertFormat !== "opus"} onChange={(event) => setConvertNormalize(event.target.checked)} />{t("convert.normalize")}{convertFormat !== "opus" ? t("convert.opusOnly") : ""}</label>
                       <label>{t("convert.lufs")}<input type="number" min={-30} max={-5} step={1} value={convertLufs} disabled={!convertNormalize || convertFormat !== "opus"} onChange={(event) => setConvertLufs(Number(event.target.value))} /></label>
                       <label className="field-check"><input type="checkbox" checked={convertCleanTags} onChange={(event) => setConvertCleanTags(event.target.checked)} />{t("convert.cleanTags")}</label>
@@ -1479,8 +1652,23 @@ function App() {
                     setOutputFolder(value);
                     localStorage.setItem(outputStorageKey, value);
                   }} onBlur={() => void validateField("output", outputFolder)} onChooseFolder={() => void chooseFolder("output")} />}
+                  {!sameFolder && <div className="output-structure-option"><label className="field-check"><input type="checkbox" checked={preserveSubfolders} onChange={(event) => {
+                    setPreserveSubfolders(event.target.checked);
+                    localStorage.setItem(preserveSubfoldersStorageKey, String(event.target.checked));
+                  }} />{t("convert.preserveSubfolders")}</label><p>{t("convert.preserveSubfoldersHint")}</p></div>}
                   {(convertSources.length > 0 || (!sameFolder && Boolean(outputFolder.trim()))) && <p className="output-preview" title={outputPreview}><span>{t("convert.finalPath")}</span><code>{outputPreview}</code></p>}
-                  <label className="filename-control">{t("convert.template")}<input value={convertTemplate} onChange={(event) => setConvertTemplate(event.target.value)} placeholder="{artist} - {title}" /></label>
+                  <label className="filename-control">{t("convert.nameMode")}<AccessibleSelect value={convertTemplate === "{original}" ? "original" : "template"} onChange={(value) => {
+                    if (value === "original") {
+                      if (convertTemplate !== "{original}") customTemplate.current = convertTemplate;
+                      setConvertTemplate("{original}");
+                    } else {
+                      setConvertTemplate(customTemplate.current || "{artist} - {title}");
+                    }
+                  }} ariaLabel={t("convert.nameMode")} options={[{ value: "original", label: t("convert.nameOriginal") }, { value: "template", label: t("convert.nameTemplate") }]} />
+                    {convertTemplate !== "{original}" && <input value={convertTemplate} onChange={(event) => { customTemplate.current = event.target.value; setConvertTemplate(event.target.value); }} placeholder="{artist} - {title}" />}
+                  </label>
+                  {convertTemplate !== "{original}" && <p className="template-help">{t("convert.templateHelp")}</p>}
+                  {convertTemplate !== "{original}" && <FilenamePresets value={convertTemplate} onChange={(template) => { customTemplate.current = template; setConvertTemplate(template); }} />}
                 </div>, inspectorTarget)}
                 {opusSourceCount > 0 && (
                   <p className="convert-hint">
@@ -1554,7 +1742,11 @@ function App() {
                 )}
               </div>
             ) : section === "settings" ? (
-              <SettingsPanel onNotice={announce} onSettingsSaved={applySettings} onCheckUpdates={() => checkForUpdates(true)} />
+              <SettingsPanel onNotice={announce} onSettingsSaved={(settings) => {
+                savedFilenameTemplate.current = settings.filename_template;
+                localStorage.setItem(filenameTemplateStorageKey, settings.filename_template);
+                applySettings(settings);
+              }} onCheckUpdates={() => checkForUpdates(true)} />
             ) : (
               <FeatureWorkbench
                 section={section}

@@ -246,8 +246,12 @@ impl ProgressSink for TaskProgress {
 #[serde(rename_all = "camelCase")]
 struct QueueConversionOptions {
     sources: Vec<String>,
+    #[serde(default)]
+    source_directories: Vec<String>,
     output_directory: String,
     same_folder: bool,
+    #[serde(default)]
+    preserve_subfolders: bool,
     format: String,
     quality: String,
     target_lufs: f32,
@@ -848,6 +852,54 @@ fn conversion_destination(
     }
 }
 
+fn inferred_source_root(sources: &[PathBuf]) -> Option<PathBuf> {
+    let mut common = opusmate_core::paths::canonical_or_original(sources.first()?.parent()?);
+    for source in sources.iter().skip(1) {
+        let parent = opusmate_core::paths::canonical_or_original(source.parent()?);
+        while !parent.starts_with(&common) {
+            if !common.pop() {
+                return None;
+            }
+        }
+    }
+    Some(common)
+}
+
+fn conversion_output_directory(
+    source: &Path,
+    output_root: &Path,
+    same_folder: bool,
+    preserve_subfolders: bool,
+    source_directories: &[PathBuf],
+    inferred_root: Option<&Path>,
+) -> PathBuf {
+    if same_folder {
+        return source
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("opus");
+    }
+    if preserve_subfolders {
+        let source = opusmate_core::paths::canonical_or_original(source);
+        let selected_root = source_directories
+            .iter()
+            .map(|path| opusmate_core::paths::canonical_or_original(path))
+            .filter(|root| source.starts_with(root))
+            .max_by_key(|root| root.components().count())
+            .or_else(|| {
+                inferred_root
+                    .filter(|root| source.starts_with(root))
+                    .map(Path::to_path_buf)
+            });
+        if let Some(root) = selected_root
+            && let Ok(relative) = source.strip_prefix(root)
+        {
+            return output_root.join(relative.parent().unwrap_or_else(|| Path::new("")));
+        }
+    }
+    output_root.to_path_buf()
+}
+
 #[tauri::command]
 async fn convert_track(
     app: tauri::AppHandle,
@@ -929,6 +981,76 @@ async fn convert_track(
     result.map_err(|error| error.to_message())
 }
 
+fn parse_output_format(format: &str) -> Result<OutputFormat, Message> {
+    match format {
+        "opus" => Ok(OutputFormat::Opus),
+        "mp3" => Ok(OutputFormat::Mp3),
+        "aac" => Ok(OutputFormat::Aac),
+        "flac" => Ok(OutputFormat::Flac),
+        _ => Err(Message::new("error.invalidFormat")
+            .with("format", format)
+            .es(format!("Formato de salida no válido: {format}."))),
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn preview_conversion_destination(
+    source: String,
+    source_paths: Vec<String>,
+    source_directories: Vec<String>,
+    output_directory: String,
+    same_folder: bool,
+    preserve_subfolders: bool,
+    format: String,
+    filename_template: String,
+    clean_tags: bool,
+) -> Result<String, Message> {
+    let source = PathBuf::from(opusmate_core::paths::clean_path_string(&source));
+    let source_paths = source_paths
+        .into_iter()
+        .map(|path| PathBuf::from(opusmate_core::paths::clean_path_string(&path)))
+        .collect::<Vec<_>>();
+    let source_directories = source_directories
+        .into_iter()
+        .map(|path| PathBuf::from(opusmate_core::paths::clean_path_string(&path)))
+        .collect::<Vec<_>>();
+    let inferred_root = inferred_source_root(&source_paths);
+    let output_directory =
+        PathBuf::from(opusmate_core::paths::clean_path_string(&output_directory));
+    let output_format = parse_output_format(&format)?;
+    let template = if filename_template.trim().is_empty() {
+        DEFAULT_TEMPLATE.to_owned()
+    } else {
+        filename_template
+    };
+    let output_dir = conversion_output_directory(
+        &source,
+        &output_directory,
+        same_folder,
+        preserve_subfolders,
+        &source_directories,
+        inferred_root.as_deref(),
+    );
+    tauri::async_runtime::spawn_blocking(move || {
+        conversion_destination(
+            &source,
+            &output_dir,
+            output_format,
+            &template,
+            clean_tags,
+            &mut HashSet::new(),
+        )
+        .map(|destination| opusmate_core::paths::clean_path_string(&destination.to_string_lossy()))
+    })
+    .await
+    .map_err(|error| {
+        Message::new("error.convertJoinFailed")
+            .with("detail", &error)
+            .es(format!("Falló la vista previa de conversión: {error}"))
+    })?
+}
+
 #[tauri::command]
 async fn convert_queue(
     app: tauri::AppHandle,
@@ -938,8 +1060,10 @@ async fn convert_queue(
 ) -> Result<serde_json::Value, Message> {
     let QueueConversionOptions {
         sources,
+        source_directories,
         output_directory,
         same_folder,
+        preserve_subfolders,
         format,
         quality,
         target_lufs,
@@ -952,17 +1076,7 @@ async fn convert_queue(
     if sources.is_empty() {
         return Err(Message::new("error.noSources").es("Añade al menos un archivo para convertir."));
     }
-    let output_format = match format.as_str() {
-        "opus" => OutputFormat::Opus,
-        "mp3" => OutputFormat::Mp3,
-        "aac" => OutputFormat::Aac,
-        "flac" => OutputFormat::Flac,
-        _ => {
-            return Err(Message::new("error.invalidFormat")
-                .with("format", &format)
-                .es(format!("Formato de salida no válido: {format}.")));
-        }
-    };
+    let output_format = parse_output_format(&format)?;
     let bitrate_choice = if quality == "auto" {
         BitrateChoice::Auto
     } else {
@@ -997,6 +1111,11 @@ async fn convert_queue(
             .into_iter()
             .map(|path| PathBuf::from(opusmate_core::paths::clean_path_string(&path)))
             .collect::<Vec<_>>();
+        let source_directories = source_directories
+            .into_iter()
+            .map(|path| PathBuf::from(opusmate_core::paths::clean_path_string(&path)))
+            .collect::<Vec<_>>();
+        let inferred_root = inferred_source_root(&sources);
         let total = sources.len();
         let output_root = PathBuf::from(output_directory);
         let ffmpeg = ffmpeg_path;
@@ -1016,14 +1135,14 @@ async fn convert_queue(
                 cancelled = true;
                 break;
             }
-            let output_dir = if same_folder {
-                source
-                    .parent()
-                    .unwrap_or_else(|| std::path::Path::new("."))
-                    .join("opus")
-            } else {
-                output_root.clone()
-            };
+            let output_dir = conversion_output_directory(
+                source,
+                &output_root,
+                same_folder,
+                preserve_subfolders,
+                &source_directories,
+                inferred_root.as_deref(),
+            );
             let destination = match conversion_destination(
                 source,
                 &output_dir,
@@ -1417,6 +1536,7 @@ fn main() {
             open_release_page,
             convert_track,
             convert_queue,
+            preview_conversion_destination,
             cancel_operation,
             frontend_ready,
             startup_paths,
@@ -1540,5 +1660,77 @@ mod tests {
         let name = destination.file_name().unwrap().to_string_lossy();
         assert!(!name.contains("spotdown"));
         assert!(name.contains("Flames of Fortune.opus"));
+    }
+
+    #[test]
+    fn conversion_destination_can_keep_original_stem() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("03 - Mi canción_spotdown.org.mp3");
+        make_mp3(&source);
+        let destination = conversion_destination(
+            &source,
+            temp.path(),
+            OutputFormat::Opus,
+            "{original}",
+            false,
+            &mut HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            destination.file_name().unwrap().to_string_lossy(),
+            "03 - Mi canción_spotdown.org.opus"
+        );
+    }
+
+    #[test]
+    fn output_structure_is_preserved_only_when_enabled() {
+        let temp = tempfile::tempdir().unwrap();
+        let source_root = temp.path().join("source");
+        let source = source_root.join("album").join("disc 1").join("song.flac");
+        let output_root = temp.path().join("output");
+        let sources = vec![
+            source.clone(),
+            source_root
+                .join("album")
+                .join("disc 1")
+                .join("another.flac"),
+        ];
+        let inferred = inferred_source_root(&sources);
+        let flat = conversion_output_directory(
+            &source,
+            &output_root,
+            false,
+            false,
+            &[],
+            inferred.as_deref(),
+        );
+        assert_eq!(flat, output_root);
+        let preserved = conversion_output_directory(
+            &source,
+            &output_root,
+            false,
+            true,
+            &[],
+            inferred.as_deref(),
+        );
+        assert_eq!(preserved, output_root);
+    }
+
+    #[test]
+    fn selected_source_directory_defines_preserved_structure_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let source_root = temp.path().join("library");
+        let selected_root = source_root.join("artist");
+        let source = selected_root.join("album").join("track.flac");
+        let output_root = temp.path().join("output");
+        let preserved = conversion_output_directory(
+            &source,
+            &output_root,
+            false,
+            true,
+            std::slice::from_ref(&selected_root),
+            Some(&source_root),
+        );
+        assert_eq!(preserved, output_root.join("album"));
     }
 }

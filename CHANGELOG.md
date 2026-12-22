@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.9.3
+
+- Simplificado el avance de las tareas para dejar una sola barra principal y
+  quitar indicadores redundantes de navegación y selección.
+- Añadidos formatos rápidos de nombre, conservación explícita del nombre
+  original, vista previa de la ruta calculada con los metadatos reales y el
+  modo «Solo convertir a Opus».
+- Añadida una opción para recrear las subcarpetas de origen dentro de una
+  carpeta de salida personalizada.
+- La plantilla de nombre elegida se recuerda entre sesiones; hay cinco formatos
+  rápidos, más campos de metadatos y números de pista con ceros iniciales.
+- Se pueden guardar hasta 20 formatos de nombre propios y usarlos tanto en
+  Convertir como en Ajustes; cada formato guardado se puede borrar.
+- Se pueden guardar hasta 20 perfiles de conversión con calidad, formato,
+  tratamiento de metadatos, plantilla de nombre y destino.
+- Reducido el movimiento decorativo: se retiraron el brillo móvil de los CTA,
+  el pulso del borde al arrastrar y el vaivén del icono de la zona de entrada.
+- Eliminada la línea animada de caducidad de los avisos; el avance de tarea
+  queda reservado al indicador principal de conversión.
+- Biblioteca vuelve a escanear al inicio hasta ocho carpetas recientes en serie;
+  purga rutas ausentes solo en raíces disponibles y conserva las desconectadas.
+- Las carpetas escaneadas manualmente también se recuerdan para el siguiente
+  inicio; la carga inicial de plantillas ya no pisa el valor de Ajustes.
+- La vista previa respeta el relleno de pista (`{track:03}`) y los controles de
+  plantillas y perfiles se adaptan a inspectores estrechos.
+- Movimiento reducido desactiva animaciones, transiciones y desplazamiento
+  suave en toda la interfaz.
+
 ## 0.9.0
 
 - Sustituido el Estudio visual de 0.8.5 por el rediseño **Analog Studio**. Se
