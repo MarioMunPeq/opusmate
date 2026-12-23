@@ -4,75 +4,41 @@ OpusMate usa FFmpeg solo como herramienta externa. La app y la CLI siguen
 funcionando sin él para las tareas que dependen de Symphonia, pero la conversión,
 la normalización R128 y el análisis de respaldo lo necesitan.
 
-## Compilación incluida actualmente
+## Compilación incluida
 
-`npm run prepare:ffmpeg` descarga y copia el paquete oficial de
-[FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases):
+La versión reducida se compila desde el código fuente oficial con
+[`build-ffmpeg-trimmed.sh`](../apps/opusmate-app/scripts/build-ffmpeg-trimmed.sh)
+y se usa en CI, el instalador y el paquete portátil.
 
 | Dato | Valor |
 | --- | --- |
-| Paquete | `ffmpeg-n8.1.4-18-g22b33bc196-win64-lgpl-8.1.zip` |
-| Release | `autobuild-2026-12-12-12-49` |
-| Licencia | LGPL v3 (compilación sin componentes GPL) |
-| Plataforma | Windows x64 |
-| SHA-256 del ZIP | `8b43d6bc05e0a33522d25bcb85c8ac850a4d488e129160f4db833c260fe99066` |
-| Tamaño de `ffmpeg.exe` | 134.102.528 bytes (127,9 MiB) |
-| Aviso incluido | `FFMPEG-LICENSE.txt` junto al ejecutable |
+| FFmpeg | 8.1.4, commit `b591b1fc0f69af869a2462963b96ef8aeeb456b6` |
+| Plataforma/toolchain | Windows x64, MSYS2 UCRT64 |
+| Licencia FFmpeg | LGPL 2.1 o posterior; sin componentes GPL |
+| Dependencias estáticas | libopus 1.6.1, LAME 4.1, mpg123 1.34.1 |
+| `ffmpeg.exe` anterior | 134.102.528 bytes |
+| `ffmpeg.exe` reducido | 5.320.192 bytes |
+| Reducción del ejecutable | 128.782.336 bytes (96,03 %) |
+| ZIP portátil actual (app + FFmpeg + avisos) | 9.288.446 bytes |
 
-La URL está fijada a una release concreta para que la descarga sea reproducible.
-El script exige un tamaño mínimo, comprueba el SHA-256, reintenta hasta tres
-veces y extrae el ZIP con `tar -xf`, usando `adm-zip` como respaldo. CI y release
-cachean la carpeta preparada con una clave basada en esa misma versión.
+El build conserva salida Opus/MP3/AAC/FLAC y decodificación de MP3, AAC,
+ALAC, FLAC, Opus, Vorbis, WMA, APE, AIFF y PCM. FFmpeg queda sin red, ffprobe
+ni ffplay. Los filtros `loudnorm`, `aresample` y `volume` siguen disponibles.
+También se incluye `lavfi/anullsrc` para los tests que generan audio sintético.
 
-El aviso de licencia se copia siempre al paquete portátil y al instalador. Si se
-sustituye el binario hay que conservar el aviso de la nueva compilación y revisar
-sus obligaciones de fuentes y componentes.
+MSYS2 necesita GCC UCRT64, make, NASM, YASM, pkgconf, libopus y LAME. El script
+valida el commit y las versiones de las bibliotecas, compila con optimización
+de tamaño, strip y garbage collection de secciones, copia FFmpeg y genera un
+aviso combinado para LGPL y las bibliotecas enlazadas. `npm run prepare:ffmpeg`
+lo compila automáticamente si MSYS2 está instalado; CI y release configuran
+ese entorno y cachean el recurso bajo una clave separada de la compilación
+anterior.
 
-## Compilación recortada (opcional)
-
-No se distribuye una compilación recortada porque el binario actual (127,9 MiB)
-no está **significativamente** por debajo de 127 MB. Solo conviene adoptarla si
-queda claramente por debajo de ese umbral (el script exige menos de 110 MiB) y
-tras probar todas las rutas de audio.
-
-Una compilación mínima para OpusMate necesita, como referencia:
-
-- Codificadores: `libopus`, `libmp3lame`, `aac`, `flac`, `pcm_s16le`,
-  `pcm_s24le`.
-- Decodificadores de entrada: `mp3`, `aac`, `alac`, `flac`, `opus`, `vorbis`,
-  `wmav1`, `wmav2`, `wmapro`, `ape`, `pcm_*` y los usados por los contenedores
-  `mp3`, `mov`, `flac`, `ogg`, `wav`, `asf`, `ape`, `aiff`.
-- Filtros: `aresample`, `loudnorm`, `volume`, `atrim`, `asetpts` y `anull`.
-- Demuxers/muxers: `mp3`, `mov`, `flac`, `ogg`, `wav`, `asf`, `ape`, `aiff`,
-  `ipod`, `opus`.
-- Protocolo `file`; no hace falta red dentro de FFmpeg.
-
-Ejemplo orientativo de configuración (ajustar a la versión de FFmpeg y a las
-pruebas reales):
-
-```sh
-./configure \
-  --disable-everything --disable-network --disable-doc --disable-debug \
-  --enable-protocol=file \
-  --enable-encoder=libopus,libmp3lame,aac,flac,pcm_s16le,pcm_s24le \
-  --enable-decoder=mp3,aac,alac,flac,opus,vorbis,wmav1,wmav2,wmapro,ape,pcm_s16le,pcm_s24le \
-  --enable-filter=aresample,loudnorm,volume,atrim,asetpts,anull \
-  --enable-demuxer=mp3,mov,flac,ogg,wav,asf,ape,aiff \
-  --enable-muxer=mp3,mov,flac,ogg,wav,asf,ape,aiff,ipod,opus \
-  --enable-parser=aac,flac,mpegaudio,opus,vorbis \
-  --enable-libopus --enable-libmp3lame
-```
-
-Para usar un archivo propio sin tocar el script:
-
-```powershell
-$env:OPUSMATE_FFMPEG_ARCHIVE = "https://…/ffmpeg-recortado.zip"
-npm run prepare:ffmpeg
-```
-
-El script comprueba el tamaño resultante y **falla** si el paquete recortado no
-baja de 110 MiB. Después hay que ejecutar la batería completa de pruebas y una
-conversión real a Opus, MP3, AAC y FLAC antes de publicar.
+La compilación se verificó con tests del workspace y conversiones desde WAV,
+MP3, AAC, M4A, FLAC, OGG, OPUS, WMA y AIFF; también se comprobó salida a los
+cuatro formatos y `loudnorm`. APE queda en la lista de decodificadores, aunque
+no se encontró un fixture APE local para una conversión real de extremo a
+extremo.
 
 ## Modo ejecutable único (no activado)
 

@@ -6,22 +6,27 @@ paquete portátil o al instalador. Los textos completos de las licencias se
 conservan en los archivos indicados y en los propios paquetes de cada
 componente.
 
-## FFmpeg (LGPL v3)
+## FFmpeg and its audio libraries
 
 - Proyecto: <https://ffmpeg.org/>
 - Información legal: <https://ffmpeg.org/legal.html>
-- Compilación incluida: paquete LGPL de
-  [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases),
-  Windows x64, `ffmpeg-n8.1.4-18-g22b33bc196-win64-lgpl-8.1.zip`
-  (release `autobuild-2026-12-12-12-49`).
-- Texto de licencia: [FFMPEG-LICENSE.txt](FFMPEG-LICENSE.txt).
+- Compilación incluida: FFmpeg 8.1.4, Windows x64, fuente oficial fijada al
+  commit `b591b1fc0f69af869a2462963b96ef8aeeb456b6`, configurada para los
+  codecs y filtros de audio usados por OpusMate. Licencia LGPL 2.1 o posterior.
+- Dependencias enlazadas estáticamente dentro de `ffmpeg.exe`: libopus 1.6.1
+  (BSD-3-Clause), LAME 4.1 (LGPL 2.0 o posterior) y mpg123 1.34.1
+  (LGPL 2.1 o posterior).
+- Los textos completos de licencia y las notas de compilación se incluyen en
+  [FFMPEG-LICENSE.txt](FFMPEG-LICENSE.txt), junto a `ffmpeg.exe` en el
+  instalador y en el paquete portátil.
+- Código fuente: [FFmpeg 8.1.4](https://github.com/FFmpeg/FFmpeg/tree/b591b1fc0f69af869a2462963b96ef8aeeb456b6);
+  el script de configuración se conserva en `apps/opusmate-app/scripts/`.
 
 El paquete portátil y el instalador copian `ffmpeg.exe` y su aviso de licencia.
-FFmpeg se usa como ejecutable externo; no se enlaza estáticamente con
-OpusMate. Si se sustituye por otra compilación, deben conservarse los avisos de
-esa compilación y cumplirse sus obligaciones de licencia, fuentes y
-componentes. Las compilaciones GPL requieren condiciones distintas de las
-LGPL.
+FFmpeg se usa como ejecutable externo; sus bibliotecas internas se enlazan
+estáticamente dentro de ese proceso. Si se sustituye el binario, hay que
+actualizar los avisos y revisar las obligaciones de licencia y fuentes. Las
+compilaciones GPL requieren condiciones distintas de las LGPL.
 
 ## Chromaprint / fpcalc (opcional, no incluido)
 

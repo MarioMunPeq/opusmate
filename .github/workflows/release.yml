@@ -63,13 +63,34 @@ jobs:
           }
           Write-Host "Versión de publicación validada: $version"
 
-      - name: Cachear FFmpeg preparado
+      - name: Cachear FFmpeg reducido
+        id: ffmpeg-cache
         uses: actions/cache@v4
         with:
           path: apps/opusmate-app/src-tauri/target/ffmpeg-resources
-          key: ${{ runner.os }}-ffmpeg-n8.1.4-18-g22b33bc196-lgpl-8.1-v1
-          restore-keys: |
-            ${{ runner.os }}-ffmpeg-n8.1.4-18-g22b33bc196-lgpl-8.1-
+          key: ${{ runner.os }}-ffmpeg-n8.1.4-b591b1fc0f69-ucrt64-trimmed-v1
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git make nasm yasm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-opus mingw-w64-ucrt-x86_64-lame mingw-w64-ucrt-x86_64-pkgconf
+
+      - name: Compilar FFmpeg reducido
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          export OPUSMATE_FFMPEG_JOBS=8
+          ./apps/opusmate-app/scripts/build-ffmpeg-trimmed.sh
+
+      - name: Verificar tamaño de FFmpeg
+        shell: pwsh
+        run: |
+          $ffmpeg = "apps/opusmate-app/src-tauri/target/ffmpeg-resources/ffmpeg.exe"
+          if (!(Test-Path $ffmpeg)) { throw "Falta $ffmpeg" }
+          $bytes = (Get-Item $ffmpeg).Length
+          if ($bytes -ge 110MB) { throw "FFmpeg ocupa $bytes bytes; no es la compilación recortada." }
+          Write-Host "FFmpeg reducido: $bytes bytes"
 
       - name: Preparar FFmpeg LGPL
         working-directory: apps/opusmate-app

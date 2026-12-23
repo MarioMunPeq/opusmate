@@ -1,3 +1,4 @@
+import AdmZip from "adm-zip";
 import { access, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { execSync } from "node:child_process";
 import path from "node:path";
@@ -80,9 +81,9 @@ try {
   );
 
   await rm(archive, { force: true });
-  run(
-    `powershell.exe -NoProfile -NonInteractive -Command "Compress-Archive -LiteralPath '${staging.replaceAll("'", "''")}' -DestinationPath '${archive.replaceAll("'", "''")}' -Force"`,
-  );
+  const zip = new AdmZip();
+  zip.addLocalFolder(staging, path.basename(staging));
+  await zip.writeZipPromise(archive);
   console.log(`Paquete portátil listo: ${archive}`);
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

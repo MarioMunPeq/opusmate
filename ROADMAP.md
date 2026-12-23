@@ -1,6 +1,6 @@
 # Roadmap de OpusMate
 
-Estado de versión: **v0.9.9** en preparación. OpusMate se mantiene deliberadamente **solo para Windows**; la v1.0 se reserva para corregir errores, verificar los paquetes y publicar una versión estable.
+Estado de versión: **v0.9.7**. La siguiente versión grande reunirá las funciones pendientes; la v1.0 se reserva para corregir errores, verificar los paquetes y publicar una versión estable. OpusMate se mantiene deliberadamente **solo para Windows**.
 Este documento recoge las ideas y su prioridad. Se actualiza a medida que se avanza.
 
 **Leyenda:** `[x]` hecho · `[ ]` pendiente · 🔥 prioridad alta · 💡 idea a valorar
@@ -13,7 +13,7 @@ Este documento recoge las ideas y su prioridad. Se actualiza a medida que se ava
 |------|----------|---------------------|
 | 1. Difusión y feedback | Que se vea, que lo prueben y recoger fallos | v0.5.x |
 | 2. Comodidad | Actualizaciones automáticas, inglés, tema, atajos, notificaciones, menú contextual y estudio visual | v0.6 – v0.8.5 |
-| 3. Funciones inteligentes | Huella acústica, vigilancia, perfiles y herramientas de biblioteca | v0.9.9 |
+| 3. Funciones inteligentes | Vigilancia, perfiles y herramientas de biblioteca | v0.9.9 |
 | 4. Calidad y alcance | Automatización, seguridad, empaquetado y documentación de Windows | v0.9.9 – v1.0 |
 
 ---
@@ -180,9 +180,9 @@ serán opcionales, con caché, límites de uso y revisión manual antes de cambi
 metadatos.
 
 Alcance propuesto: informes exportables, historial/deshacer global, modo
-vigilancia, perfiles de dispositivo, comparador A/B mejorado, identificación
-acústica opcional, búsqueda opcional de letras, mejoras de búsqueda de carátulas
-y metadatos, ffmpeg reducido, pruebas E2E, benchmarks y paquetes de Windows
+vigilancia, perfiles de dispositivo, comparador A/B mejorado, búsqueda opcional
+de letras, mejoras de búsqueda de carátulas y metadatos, FFmpeg reducido
+(prioridad), pruebas E2E, benchmarks y paquetes de Windows
 (winget, scoop y Chocolatey). Los trabajos que necesiten nuevas dependencias,
 credenciales o cambios de base de datos se documentarán y validarán antes de
 integrarse.
@@ -192,7 +192,6 @@ revisar las licencias y el contenido de los paquetes, comprobar instalación,
 actualización, desinstalación y recuperación de datos, y cerrar la
 documentación de Windows.
 
-- [ ] 💡 **Identificación por huella acústica** (AcoustID/Chromaprint + MusicBrainz) para etiquetar canciones sin metadatos, con caché local y revisión manual de las dudosas
 - [x] **Modo vigilancia**: carpeta recursiva de Windows con eventos nativos, espera a que el archivo se estabilice y convierte los archivos nuevos con los ajustes actuales. Ignora archivos previos y evita recursión con las salidas de OpusMate.
 - [x] Perfiles de salida por dispositivo (móvil, coche, USB) con formato, calidad, destino y omisión segura de archivos cuyo destino ya existe
 - [x] Comparador A/B con reproducción sincronizada, forma de onda/espectro e igualación de volumen basada en LUFS
@@ -201,7 +200,7 @@ documentación de Windows.
 - [x] Mostrar en Biblioteca el ahorro total y la reducción calculada desde el historial de conversiones.
 - [x] Exportar un informe completo de biblioteca (JSON/CSV/HTML) con resumen y pistas; el selector permite guardar el archivo desde Biblioteca.
 - [x] Historial persistente de las operaciones reversibles, con línea de tiempo y deshacer desde la app
-- [ ] ffmpeg recortado (solo los códecs necesarios) para reducir el tamaño del paquete (hoy ~128 MB)
+- [x] 🔥 FFmpeg recortado (solo los códecs y filtros necesarios): 5.320.192 bytes frente a 134.102.528 (−96,03 %); se validaron entradas comunes y las cuatro salidas. APE queda compilado pero falta un fixture de prueba local.
 
 ---
 

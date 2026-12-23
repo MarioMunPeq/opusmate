@@ -80,6 +80,34 @@ async function isPrepared() {
   return executable.size > 1_000_000 && license.size > 0;
 }
 
+async function buildTrimmedWithMsys2() {
+  if (process.platform !== "win32") return false;
+  const msysRoot = process.env.MSYS2_ROOT?.trim() || "C:\\msys64";
+  const bash = path.join(msysRoot, "usr", "bin", "bash.exe");
+  if (!(await exists(bash))) return false;
+
+  const drive = appRoot[0].toLowerCase();
+  const posixAppRoot = `/${drive}${appRoot.slice(2).replaceAll("\\", "/")}`;
+  const safeAppRoot = posixAppRoot.replaceAll("'", "'\\''");
+  console.log("Compilando FFmpeg reducido con MSYS2 UCRT64…");
+  execFileSync(
+    bash,
+    ["-lc", `cd '${safeAppRoot}' && ./scripts/build-ffmpeg-trimmed.sh`],
+    {
+      env: { ...process.env, MSYSTEM: "UCRT64" },
+      stdio: "inherit",
+      windowsHide: true,
+    },
+  );
+  const executable = await stat(executableDestination);
+  if (executable.size >= maxTrimmedBytes || !(await isPrepared())) {
+    throw new Error(
+      `La compilación de FFmpeg no cumple el umbral de tamaño (${executable.size} bytes).`,
+    );
+  }
+  return true;
+}
+
 async function sha256File(file) {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(file)) {
@@ -222,9 +250,18 @@ async function findFile(directory, name) {
 }
 
 try {
-  if (await isPrepared()) {
+  const prepared = await isPrepared();
+  const preparedSize = prepared ? (await stat(executableDestination)).size : 0;
+  if (prepared && preparedSize < maxTrimmedBytes) {
     console.log("FFmpeg LGPL ya está preparado.");
+  } else if (await buildTrimmedWithMsys2()) {
+    console.log("FFmpeg reducido preparado mediante el script local.");
   } else {
+    if (prepared) {
+      console.warn(
+        `El FFmpeg existente ocupa ${preparedSize} bytes; se conservará porque MSYS2 no está instalado.`,
+      );
+    }
     const archiveDigest = await downloadArchive();
     await extractArchive();
 

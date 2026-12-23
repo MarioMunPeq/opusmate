@@ -2,10 +2,11 @@
 
 Actualizado: 2026-12-23
 
-## Preparación de la v0.9.9 (mega versión Windows)
+## Publicación de la v0.9.7 (Windows)
 
-- Objetivo actualizado: la v0.9.9 reunirá las funciones pendientes priorizadas
-  del roadmap. El producto se mantiene solo para Windows 10/11; Linux y macOS
+- La v0.9.7 incluye el trabajo completado que se describe abajo. Las funciones
+  que siguen pendientes pasan a la siguiente versión grande. El producto se
+  mantiene solo para Windows 10/11; Linux y macOS
   quedan fuera de alcance.
 - La v1.0 será de estabilización: errores, validación de paquetes, licencias,
   instalación, desinstalación, actualización y documentación.
@@ -24,7 +25,7 @@ Actualizado: 2026-12-23
 
 ## Personalización y biblioteca (en curso)
 
-## Mega versión 0.9.9 (en curso)
+## Funciones y mejoras incluidas en 0.9.7
 
 - Informes de herramientas: se añadió salida HTML autónoma con celdas escapadas y resumen de tamaño registrado; JSON y CSV existentes se mantienen.
 - Historial global: las operaciones que pueden revertirse se guardan en `operation-history.json`; la app muestra una línea de tiempo y permite deshacer la última operación reversible. La conversión registra sus salidas para retirarlas al deshacer.
@@ -36,7 +37,8 @@ Actualizado: 2026-12-23
 - CI: se retiró el job Linux y el workspace completo se valida en Windows, alineado con el soporte del producto.
 - Frontend: paneles de uso menos frecuente se cargan bajo demanda. La build actual es 398,79 kB JS inicial / 116,66 kB gzip.
 - Verificación actual: `cargo fmt`, Clippy, 126 pruebas Rust, lint/type-check y build frontend pasan; 724 claves están en paridad.
-- Pendientes de la mega versión: identificación por huella acústica (requiere credencial AcoustID), búsqueda de carátulas/metadatos más amplia, FFmpeg recortado, E2E/benchmarks y manifiestos de paquetes Windows. La sincronización de perfiles omite destinos existentes; no compara cambios de contenido. Las funciones de red que pidan credenciales no se activan por defecto.
+- FFmpeg reducido: compilación fija de FFmpeg 8.1.4 para Windows x64, 5.320.192 bytes frente a 134.102.528 (−96,03 %); se integró el script de build y CI/release usan MSYS2 UCRT64. Pasaron 126 tests Rust usando el nuevo binario, smoke tests de 9 formatos de entrada, las cuatro salidas y `loudnorm`. APE está habilitado pero no se halló un fixture local para probar una conversión real. Los textos LGPL/BSD de FFmpeg, LAME, mpg123 y libopus se empaquetan juntos.
+- Se descarta la identificación acústica con AcoustID. También quedan búsqueda de carátulas/metadatos, E2E/benchmarks y manifiestos Windows. La sincronización de perfiles omite destinos existentes; no compara cambios de contenido.
 
 - El conversor permite conservar el nombre original o elegir una plantilla; se
   incluyen formatos rápidos por título, pista/título, pista/artista/título,
