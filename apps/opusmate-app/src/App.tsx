@@ -805,6 +805,8 @@ function App() {
     void (async () => {
       for (const root of roots) {
         try {
+          const validation = await invoke<PathValidation>("validate_manual_path", { path: root });
+          if (!validation.exists || !validation.is_directory) continue;
           await invoke<ScanSummary>("scan_music_library", {
             jobId: crypto.randomUUID(),
             folder: root,

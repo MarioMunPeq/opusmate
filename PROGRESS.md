@@ -2,9 +2,10 @@
 
 Actualizado: 2026-12-23
 
-## Publicación de la v0.9.7 (Windows)
+## Publicación de la v0.9.8 (Windows)
 
-- La v0.9.7 incluye el trabajo completado que se describe abajo. Las funciones
+- La v0.9.8 incluye ajustes pequeños de scroll y arranque sobre la base de la
+  v0.9.7. Las funciones
   que siguen pendientes pasan a la siguiente versión grande. El producto se
   mantiene solo para Windows 10/11; Linux y macOS
   quedan fuera de alcance.

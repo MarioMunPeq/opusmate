@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.8
+
+- Corregido el scroll de Biblioteca: la lista virtualizada vuelve a tener su propia zona de desplazamiento y el filtro aparece por encima de la tabla.
+- Suavizado el indicador de progreso de las conversiones.
+- Al iniciar, se omiten carpetas guardadas que ya no existen para evitar avisos innecesarios.
+
 ## 0.9.7
 
 - Añadidos informes HTML autónomos con escape de contenido, además de JSON y CSV.
