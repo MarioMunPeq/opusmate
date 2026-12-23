@@ -197,8 +197,9 @@ documentación de Windows.
 - [ ] 💡 **Perfiles de dispositivo** (móvil, coche, USB) con sincronización de solo lo nuevo
 - [ ] Comparador A/B con reproductor sincronizado y forma de onda/espectrograma más completos
 - [ ] Búsqueda de letras e incrustación opcional
-- [ ] Exportar informes de la biblioteca (JSON/CSV/HTML) con el ahorro total conseguido
-- [ ] Deshacer/historial global de cambios con vista de línea de tiempo
+- [x] Exportar informes JSON/CSV/HTML desde la herramienta de informes; el HTML es autónomo y escapa los valores para evitar ejecutar etiquetas insertadas.
+- [ ] Añadir al informe de biblioteca el total de espacio ahorrado y un resumen calculado desde el historial de conversiones.
+- [x] Historial persistente de las operaciones reversibles, con línea de tiempo y deshacer desde la app
 - [ ] ffmpeg recortado (solo los códecs necesarios) para reducir el tamaño del paquete (hoy ~128 MB)
 
 ---

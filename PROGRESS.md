@@ -9,6 +9,9 @@ Actualizado: 2026-12-23
   quedan fuera de alcance.
 - La v1.0 será de estabilización: errores, validación de paquetes, licencias,
   instalación, desinstalación, actualización y documentación.
+- Informe de herramientas ampliado con salida HTML autónoma y pruebas de
+  escape de contenido. JSON y CSV siguen disponibles; queda pendiente el
+  resumen de ahorro total calculado a partir de conversiones de la biblioteca.
 - Revisión inicial del backend: la conversión usa libopus mediante FFmpeg,
   omite recodificar Opus cuando no mejora el bitrate, y la normalización R128
   limita la ganancia con el pico verdadero. Carátulas se buscan mediante
@@ -21,6 +24,15 @@ Actualizado: 2026-12-23
   bytes iniciales; el total se conserva en chunks que se cargan al necesitarlos).
 
 ## Personalización y biblioteca (en curso)
+
+## Mega versión 0.9.9 (en curso)
+
+- Informes de herramientas: se añadió salida HTML autónoma con celdas escapadas y resumen de tamaño registrado; JSON y CSV existentes se mantienen.
+- Historial global: las operaciones que pueden revertirse se guardan en `operation-history.json`; la app muestra una línea de tiempo y permite deshacer la última operación reversible. La conversión registra sus salidas para retirarlas al deshacer.
+- CI: se retiró el job Linux y el workspace completo se valida en Windows, alineado con el soporte del producto.
+- Frontend: paneles de uso menos frecuente se cargan bajo demanda. La build actual es 398,79 kB JS inicial / 116,66 kB gzip.
+- Verificación de este bloque: Clippy y pruebas Rust del workspace pasan (121 pruebas, incluidas las de integración); lint/type-check y build frontend pasan; 696 claves en paridad.
+- Pendientes de la mega versión: vigilancia, sincronización real con perfiles de dispositivo, total de ahorro en exportación de biblioteca, mejora A/B, huella acústica opcional, letras, E2E/benchmarks, FFmpeg reducido y paquetes Windows adicionales. Las funciones de red que pidan credenciales no se pueden activar por defecto.
 
 - El conversor permite conservar el nombre original o elegir una plantilla; se
   incluyen formatos rápidos por título, pista/título, pista/artista/título,

@@ -21,6 +21,7 @@ pub struct AppPaths {
     pub cache_dir: String,
     pub backups_dir: String,
     pub window_state: String,
+    pub operation_history: String,
 }
 
 fn executable_directory() -> Option<PathBuf> {
@@ -78,7 +79,31 @@ pub fn resolve(app: &tauri::AppHandle) -> Result<AppPaths, Message> {
         cache_dir: cache_dir.to_string_lossy().into_owned(),
         backups_dir: backups_dir.to_string_lossy().into_owned(),
         window_state: data_dir.join("window.json").to_string_lossy().into_owned(),
+        operation_history: data_dir
+            .join("operation-history.json")
+            .to_string_lossy()
+            .into_owned(),
         data_dir: data_dir.to_string_lossy().into_owned(),
+    })
+}
+
+pub fn load_operation_history<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<Vec<T>> {
+    let contents = std::fs::read(path).ok()?;
+    serde_json::from_slice(&contents).ok()
+}
+
+pub fn save_operation_history<T: Serialize>(path: &Path, entries: &[T]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("No se pudo crear {}: {error}", parent.display()))?;
+    }
+    let contents = serde_json::to_vec(entries)
+        .map_err(|error| format!("No se pudo serializar el historial: {error}"))?;
+    std::fs::write(path, contents).map_err(|error| {
+        format!(
+            "No se pudo guardar el historial {}: {error}",
+            path.display()
+        )
     })
 }
 
@@ -111,6 +136,7 @@ pub fn save_window_state(path: &Path, state: &WindowState) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::{ToolUndo, UndoHistoryRecord};
 
     fn temporary_directory() -> PathBuf {
         static NEXT_TEMP_DIRECTORY: std::sync::atomic::AtomicU64 =
@@ -154,6 +180,22 @@ mod tests {
         assert_eq!(loaded.height, 800);
         assert!(loaded.maximized);
         assert_eq!(loaded.x, 40);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn persists_and_loads_operation_history() {
+        let directory = temporary_directory();
+        let path = directory.join("data/operation-history.json");
+        let history = vec![UndoHistoryRecord {
+            id: 8,
+            operation: "report".to_owned(),
+            created_unix_ms: 1234,
+            undo: ToolUndo::from_created(vec![PathBuf::from("C:/music/converted.opus")]),
+        }];
+        save_operation_history(&path, &history).unwrap();
+        let loaded = load_operation_history::<UndoHistoryRecord>(&path).unwrap();
+        assert_eq!(loaded, history);
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

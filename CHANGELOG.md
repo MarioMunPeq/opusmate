@@ -2,7 +2,11 @@
 
 ## 0.9.9 (en preparación)
 
-- Mega versión para Windows: funciones pendientes del roadmap, incluidas vigilancia, perfiles, historial, A/B, informes, identificación acústica, letras, carátulas/metadatos, ffmpeg reducido y automatización de calidad.
+- Añadidos informes HTML autónomos con escape de contenido, además de JSON y CSV.
+- Añadido historial persistente de operaciones reversibles, con línea de tiempo y deshacer desde la app.
+- CI ejecuta el workspace en Windows, de acuerdo con el alcance del producto.
+- Separados bajo demanda varios paneles para reducir el JavaScript inicial en torno a un 9 %.
+- La mega versión sigue en preparación; vigilancia, sincronización de dispositivos, huella acústica, letras y revisión de paquetes continúan pendientes.
 - La v1.0 queda reservada para corrección de errores, revisión de paquetes/licencias y validación de instalación y actualización.
 
 ## 0.9.6

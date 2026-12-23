@@ -2141,9 +2141,16 @@ fn resize_covers_from_folder(
 }
 
 fn report_format(path: &Path) -> ReportFormat {
-    if path
+    let extension = path
         .extension()
-        .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("csv"))
+        .map(|extension| extension.to_string_lossy());
+    if extension.as_deref().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
+    }) {
+        ReportFormat::Html
+    } else if extension
+        .as_deref()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"))
     {
         ReportFormat::Csv
     } else {

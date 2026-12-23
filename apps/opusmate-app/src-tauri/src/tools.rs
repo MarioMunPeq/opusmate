@@ -59,13 +59,38 @@ pub struct ToolAnalysis {
     pub detail: Value,
 }
 
-#[derive(Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct ToolUndo {
     backup: Option<Backup>,
     created: Vec<PathBuf>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndoHistoryRecord {
+    pub id: u64,
+    pub operation: String,
+    pub created_unix_ms: u64,
+    pub undo: ToolUndo,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UndoHistoryItem {
+    pub id: u64,
+    pub operation: String,
+    pub created_unix_ms: u64,
+    pub reversible: bool,
+    pub file_count: usize,
+}
+
 impl ToolUndo {
+    pub fn file_count(&self) -> usize {
+        self.created.len()
+            + self
+                .backup
+                .as_ref()
+                .map_or(0, |backup| backup.entries.len())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.backup.is_none() && self.created.is_empty()
     }
@@ -625,6 +650,7 @@ fn apply_report(changes: &[ToolChange], options: &Value, undo: &mut ToolUndo) ->
         .ok_or_else(|| CoreError::InvalidInput("Indica la ruta del informe.".to_owned()))?;
     let format = match option_text(options, "format", "json").as_str() {
         "csv" => ReportFormat::Csv,
+        "html" => ReportFormat::Html,
         _ => ReportFormat::Json,
     };
     if output.exists() {

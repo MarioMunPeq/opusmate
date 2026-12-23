@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use opusmate_core::bitrate::BitrateChoice;
 use opusmate_core::config::{Config, load_config, save_config};
@@ -42,7 +42,49 @@ fn elapsed_since_start() -> u128 {
 #[derive(Default)]
 struct AppState {
     operations: Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>,
-    undo: Mutex<Option<tools::ToolUndo>>,
+    undo: Mutex<Vec<tools::UndoHistoryRecord>>,
+}
+
+fn save_history(app: &tauri::AppHandle, state: &AppState) {
+    let Ok(paths) = storage::resolve(app) else {
+        warn!("could not resolve storage path for operation history");
+        return;
+    };
+    let Ok(history) = state.undo.lock() else {
+        warn!("could not lock operation history for saving");
+        return;
+    };
+    if let Err(error) =
+        storage::save_operation_history(Path::new(&paths.operation_history), history.as_slice())
+    {
+        warn!(%error, "could not save operation history");
+    }
+}
+
+fn record_undo(app: &tauri::AppHandle, state: &AppState, operation: &str, undo: tools::ToolUndo) {
+    if undo.is_empty() {
+        return;
+    }
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(u128::from(u64::MAX)) as u64;
+    if let Ok(mut history) = state.undo.lock() {
+        let id = history
+            .last()
+            .map_or(timestamp, |last| last.id.saturating_add(1).max(timestamp));
+        history.push(tools::UndoHistoryRecord {
+            id,
+            operation: operation.to_owned(),
+            created_unix_ms: timestamp,
+            undo,
+        });
+    } else {
+        warn!(operation, "could not lock operation history after a change");
+        return;
+    }
+    save_history(app, state);
 }
 
 fn register_job(state: &State<'_, AppState>, job_id: &str) -> Result<Arc<AtomicBool>, Message> {
@@ -471,6 +513,8 @@ async fn apply_tool(
     changes: Vec<tools::ToolChange>,
     mut options: Value,
 ) -> Result<Value, Message> {
+    let history_app = app.clone();
+    let history_operation = operation.clone();
     apply_ffmpeg_default(&app, &mut options)?;
     apply_storage_defaults(&app, &mut options)?;
     let selected_count = changes.iter().filter(|change| change.selected).count();
@@ -496,9 +540,7 @@ async fn apply_tool(
 
     match task {
         Ok((result, undo)) => {
-            *state.undo.lock().map_err(|_| {
-                Message::new("error.stateLock").es("No se pudo guardar la acción de deshacer.")
-            })? = Some(undo);
+            record_undo(&history_app, &state, &history_operation, undo);
             progress.finish(
                 Message::new("task.appliedSummary")
                     .with("count", selected_count)
@@ -510,11 +552,7 @@ async fn apply_tool(
             Ok(result)
         }
         Err(failure) => {
-            if !failure.undo.is_empty() {
-                *state.undo.lock().map_err(|_| {
-                    Message::new("error.stateLock").es("No se pudo guardar la acción de deshacer.")
-                })? = Some(failure.undo);
-            }
+            record_undo(&history_app, &state, &history_operation, failure.undo);
             if failure.message.key == "error.cancelled" {
                 progress.cancel();
             } else {
@@ -526,33 +564,73 @@ async fn apply_tool(
 }
 
 #[tauri::command]
-async fn undo_last_operation(state: State<'_, AppState>) -> Result<(), Message> {
-    let undo = state
+async fn undo_last_operation(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), Message> {
+    let record = state
         .undo
         .lock()
         .map_err(|_| Message::new("error.historyLock").es("No se pudo acceder al historial."))?
-        .take()
+        .pop()
         .ok_or_else(|| {
             Message::new("error.nothingToUndo").es("No hay ninguna operación que deshacer.")
         })?;
+    let failed_undo_record = record.clone();
     let task = tauri::async_runtime::spawn_blocking(move || {
-        let result = tools::undo(&undo).map_err(|error| error.to_message());
-        (undo, result)
+        let result = tools::undo(&record.undo).map_err(|error| error.to_message());
+        (record, result)
     })
-    .await
-    .map_err(|error| {
-        Message::new("error.undoJoinFailed")
-            .with("detail", &error)
-            .es(format!("Falló la tarea para deshacer: {error}"))
-    })?;
-    let (undo, result) = task;
+    .await;
+    let task = match task {
+        Ok(task) => task,
+        Err(error) => {
+            state
+                .undo
+                .lock()
+                .map_err(|_| {
+                    Message::new("error.historyLock").es("No se pudo restaurar el historial.")
+                })?
+                .push(failed_undo_record);
+            save_history(&app, &state);
+            return Err(Message::new("error.undoJoinFailed")
+                .with("detail", &error)
+                .es(format!("Falló la tarea para deshacer: {error}")));
+        }
+    };
+    let (record, result) = task;
     if let Err(error) = result {
-        *state.undo.lock().map_err(|_| {
-            Message::new("error.historyLock").es("No se pudo restaurar el historial.")
-        })? = Some(undo);
+        state
+            .undo
+            .lock()
+            .map_err(|_| {
+                Message::new("error.historyLock").es("No se pudo restaurar el historial.")
+            })?
+            .push(record);
         return Err(error);
     }
+    save_history(&app, &state);
     Ok(())
+}
+
+#[tauri::command]
+fn get_operation_history(
+    state: State<'_, AppState>,
+) -> Result<Vec<tools::UndoHistoryItem>, Message> {
+    let history = state
+        .undo
+        .lock()
+        .map_err(|_| Message::new("error.historyLock").es("No se pudo acceder al historial."))?;
+    Ok(history
+        .iter()
+        .map(|record| tools::UndoHistoryItem {
+            id: record.id,
+            operation: record.operation.clone(),
+            created_unix_ms: record.created_unix_ms,
+            reversible: !record.undo.is_empty(),
+            file_count: record.undo.file_count(),
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -1058,6 +1136,7 @@ async fn convert_queue(
     job_id: String,
     options: QueueConversionOptions,
 ) -> Result<serde_json::Value, Message> {
+    let history_app = app.clone();
     let QueueConversionOptions {
         sources,
         source_directories,
@@ -1293,9 +1372,12 @@ async fn convert_queue(
         .collect::<Vec<_>>();
     let undo_available = !created.is_empty();
     if undo_available {
-        *state.undo.lock().map_err(|_| {
-            Message::new("error.stateLock").es("No se pudo guardar la acción de deshacer.")
-        })? = Some(tools::ToolUndo::from_created(created));
+        record_undo(
+            &history_app,
+            &state,
+            "convert",
+            tools::ToolUndo::from_created(created),
+        );
     }
     let count = |key: &str| {
         result
@@ -1477,6 +1559,14 @@ fn main() {
         .manage(AppState::default())
         .setup(move |app| {
             info!(elapsed_ms = elapsed_since_start(), "tauri setup started");
+            if let Ok(paths) = storage::resolve(app.handle())
+                && let Some(history) = storage::load_operation_history::<tools::UndoHistoryRecord>(
+                    Path::new(&paths.operation_history),
+                )
+                && let Ok(mut state_history) = app.state::<AppState>().undo.lock()
+            {
+                *state_history = history;
+            }
             let handle = app.handle().clone();
             // Restaurar la geometría de la ventana no debe retrasar la creación
             // del WebView ni la primera pintura.
@@ -1526,6 +1616,7 @@ fn main() {
             analyze_tool,
             apply_tool,
             undo_last_operation,
+            get_operation_history,
             load_app_settings,
             save_app_settings,
             audio_visuals,

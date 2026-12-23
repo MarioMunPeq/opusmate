@@ -16,6 +16,7 @@ import {
   Disc3,
   FileAudio2,
   FolderOpen,
+  History,
   Image,
   Library,
   Power,
@@ -72,6 +73,14 @@ interface ScanSummary {
   updated: number;
   unchanged: number;
   warnings: number;
+}
+
+interface UndoHistoryItem {
+  id: number;
+  operation: string;
+  created_unix_ms: number;
+  reversible: boolean;
+  file_count: number;
 }
 
 interface LibraryStats {
@@ -292,7 +301,7 @@ async function sendTaskNotification(title: string, body: string) {
 }
 
 function App() {
-  const { t, translateMessage, formatNumber, formatBytes, locale, setPreference } = useI18n();
+  const { t, translateMessage, formatNumber, formatBytes, formatDate, locale, setPreference } = useI18n();
   const [section, setSection] = useState<Section>("library");
   const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth >= 1280);
   const [indicatorY, setIndicatorY] = useState(0);
@@ -317,6 +326,9 @@ function App() {
   const [commandQuery, setCommandQuery] = useState("");
   const [commandIndex, setCommandIndex] = useState(0);
   const [undoAvailable, setUndoAvailable] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<UndoHistoryItem[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
   const [showGuide, setShowGuide] = useState(localStorage.getItem(onboardingStorageKey) !== "true");
   const [busy, setBusy] = useState(false);
   const [convertSource, setConvertSource] = useState("");
@@ -407,6 +419,14 @@ function App() {
 
   // El tema `system` sigue al sistema operativo en vivo; `light` y `dark`
   // aplican el valor fijo guardado en Ajustes.
+  useEffect(() => {
+    if (!isTauri()) return;
+    void invoke<UndoHistoryItem[]>("get_operation_history").then((history) => {
+      setHistoryItems(history);
+      setUndoAvailable(history.some((entry) => entry.reversible));
+    }).catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     const preference = appSettings?.theme ?? "dark";
     applyTheme(preference);
@@ -1245,11 +1265,57 @@ function App() {
   async function undoLastOperation() {
     try {
       await invoke("undo_last_operation");
-      setUndoAvailable(false);
+      const history = await invoke<UndoHistoryItem[]>("get_operation_history");
+      setHistoryItems(history);
+      setUndoAvailable(history.some((entry) => entry.reversible));
       announce("success", t("notice.undoDone"));
     } catch (error) {
       announce("error", t("notice.undoError", { detail: errorText(error) }));
     }
+  }
+
+  async function openOperationHistory() {
+    setHistoryOpen(true);
+    setHistoryBusy(true);
+    try {
+      const history = await invoke<UndoHistoryItem[]>("get_operation_history");
+      setHistoryItems(history);
+      setUndoAvailable(history.some((entry) => entry.reversible));
+    } catch (error) {
+      announce("error", t("notice.historyError", { detail: errorText(error) }));
+    } finally {
+      setHistoryBusy(false);
+    }
+  }
+
+  function historyOperationLabel(operation: string) {
+    const labels: Record<string, string> = {
+      convert: "nav.convert",
+      compare: "tools.compare",
+      watermarks: "tools.watermarks",
+      "metadata-normalize": "tools.normalizeText",
+      "metadata-incomplete": "tools.incomplete",
+      "metadata-prune": "tools.prune",
+      "metadata-autofill": "tools.autofill",
+      "metadata-rename": "tools.rename",
+      "metadata-edit": "tools.edit",
+      duplicates: "tools.duplicates",
+      "covers-missing": "tools.coversMissing",
+      "covers-remove": "tools.coversRemove",
+      "covers-extract": "tools.coversExtract",
+      "covers-fetch": "tools.coversFetch",
+      "covers-embed": "tools.coversEmbed",
+      "covers-resize": "tools.coversResize",
+      organize: "tools.organize",
+      playlist: "tools.playlist",
+      cue: "tools.cue",
+      corrupt: "tools.corrupt",
+      "fake-lossless": "tools.fakeLossless",
+      "normalize-r128": "nav.normalize",
+      report: "tools.report",
+    };
+    const key = labels[operation];
+    return key ? t(key) : operation;
   }
 
   const workbenchActions = workbenchPalette.current;
@@ -1380,6 +1446,7 @@ function App() {
         <header className="topbar">
           <button className="command-shortcut command-trigger" onClick={() => { setCommandQuery(""); setCommandIndex(0); setCommandOpen(true); }}><Search size={16} /><span>{t("command.placeholder")}</span><kbd>Ctrl K</kbd></button>
           <div className="topbar-actions">
+            <button className="icon-button history-trigger" onClick={() => void openOperationHistory()} aria-label={t("history.open")} title={t("history.open")}><History size={17} />{undoAvailable && <i aria-hidden="true" />}</button>
             <div className="theme-switch" role="group" aria-label={t("settings.theme")}>
               {([ ["light", Sun], ["dark", Moon], ["system", Monitor] ] as const).map(([theme, ThemeIcon]) => <button key={theme} className={shellTheme === theme ? "active" : ""} onClick={() => changeShellTheme(theme)} title={t(`settings.theme.${theme}`)} aria-label={t(`settings.theme.${theme}`)} aria-pressed={shellTheme === theme}><ThemeIcon size={17} /></button>)}
             </div>
@@ -1859,6 +1926,24 @@ function App() {
               </button>
             </section>
           </div>
+      )}
+
+      {historyOpen && (
+        <div className="guide-overlay history-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setHistoryOpen(false); }}>
+          <section className="history-card" role="dialog" aria-modal="true" aria-labelledby="history-title">
+            <header><div><h2 id="history-title">{t("history.title")}</h2><p>{t("history.description")}</p></div><button className="icon-button" onClick={() => setHistoryOpen(false)} aria-label={t("history.close")}><X size={17} /></button></header>
+            {historyBusy ? <p className="history-empty" role="status">{t("history.loading")}</p> : historyItems.length === 0 ? <p className="history-empty">{t("history.empty")}</p> : (
+              <ol className="history-list">
+                {[...historyItems].reverse().map((entry, index) => (
+                  <li key={entry.id}>
+                    <div className="history-entry-copy"><strong>{historyOperationLabel(entry.operation)}</strong><time dateTime={new Date(entry.created_unix_ms).toISOString()}>{formatDate(entry.created_unix_ms, { dateStyle: "medium", timeStyle: "short" })}</time><span>{entry.file_count} {t("history.files")}</span></div>
+                    {index === 0 && entry.reversible && <button className="button-secondary" onClick={() => void undoLastOperation()}><RotateCcw size={14} />{t("history.undoLatest")}</button>}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        </div>
       )}
 
       {notice && (

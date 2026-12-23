@@ -634,8 +634,8 @@ function renderOptions(
     case "report":
       return (
         <>
-          <AccessibleSelect ariaLabel={t("workbench.option.format")} value={String(options.format)} onChange={(value) => setOption("format", value)} options={[{ value: "json", label: "JSON" }, { value: "csv", label: "CSV" }]} />
-          <PathInput label={t("workbench.option.saveReport")} value={String(options.output || "")} onChange={(value) => setOption("output", value)} onPick={() => void pickOutput("output", String(options.format) === "csv" ? "csv" : "json", t("workbench.option.report"))} />
+          <AccessibleSelect ariaLabel={t("workbench.option.format")} value={String(options.format)} onChange={(value) => setOption("format", value)} options={[{ value: "json", label: "JSON" }, { value: "csv", label: "CSV" }, { value: "html", label: "HTML" }]} />
+          <PathInput label={t("workbench.option.saveReport")} value={String(options.output || "")} onChange={(value) => setOption("output", value)} onPick={() => void pickOutput("output", String(options.format) === "csv" ? "csv" : String(options.format) === "html" ? "html" : "json", t("workbench.option.report"))} />
         </>
       );
     default:

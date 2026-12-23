@@ -8,23 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  core:
-    name: Núcleo y CLI (Linux)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-      - name: Formato
-        run: cargo fmt --all -- --check
-      - name: Tests del núcleo y la CLI
-        run: cargo test --locked -p opusmate-core -p opusmate-cli
-      - name: Clippy del núcleo y la CLI
-        run: cargo clippy --locked -p opusmate-core -p opusmate-cli --all-targets -- -D warnings
-
   app:
-    name: App Tauri (Windows)
+    name: Workspace OpusMate (Windows)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
