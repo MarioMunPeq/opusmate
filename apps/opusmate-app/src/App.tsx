@@ -1887,7 +1887,7 @@ const TrackRow = memo(function TrackRow({
   const { t, formatNumber } = useI18n();
   const name = track.title || track.path;
   return (
-    <tr>
+    <tr className={selected ? "library-row-selected" : undefined}>
       <td>
         <input
           type="checkbox"

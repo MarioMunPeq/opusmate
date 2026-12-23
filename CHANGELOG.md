@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.5
+
+- Unificados botones, campos, etiquetas e iconos con una escala visual común.
+- Añadidas entradas suaves por sección y microinteracciones ligeras para controles, selectores y zonas de arrastre; movimiento reducido desactiva los efectos.
+- Mejorada la jerarquía visual de la Biblioteca y los estados de tarea.
+
+
 ## 0.9.4
 
 - Añadida la sección independiente **Normalizar**, con ajuste R128 por LUFS y techo de pico verdadero para archivos Opus, sin recodificación.
