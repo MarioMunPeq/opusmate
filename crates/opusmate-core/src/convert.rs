@@ -9,7 +9,7 @@ use std::time::Duration;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::bitrate::{BitrateChoice, BitratePlan, plan_bitrate};
+use crate::bitrate::{BitrateChoice, BitratePlan, plan_bitrate, plan_bitrate_for_channels};
 use crate::error::io_error;
 use crate::formats::{AudioFormat, OutputFormat};
 use crate::message::Message;
@@ -133,7 +133,7 @@ pub fn convert_file_with_cancel(
         });
     }
 
-    let source_is_lossless = options.source_is_lossless
+    let extension_is_lossless = options.source_is_lossless
         || AudioFormat::from_path(&options.source).is_some_and(AudioFormat::is_lossless);
     let known_source_kbps = if options.format == OutputFormat::Opus
         && AudioFormat::from_path(&options.source) == Some(AudioFormat::Opus)
@@ -144,23 +144,42 @@ pub fn convert_file_with_cancel(
     } else {
         options.source_kbps
     };
-    let (source_kbps, source_warning) = source_bitrate(
-        options,
-        known_source_kbps,
-        source_is_lossless || options.format.is_lossless(),
-    );
-    let plan = plan_bitrate(
-        options.quality,
-        source_kbps,
-        source_is_lossless,
-        options.format.is_lossless(),
-    )?;
-    if options.dry_run {
-        return Ok(planned_result(
+    let (source_kbps, source_warning, source_channels, source_audio_streams, source_codec) =
+        source_bitrate(
             options,
-            plan,
-            source_warning.into_iter().collect(),
-        ));
+            known_source_kbps,
+            extension_is_lossless || options.format.is_lossless(),
+        );
+    let source_is_lossless =
+        extension_is_lossless || source_codec.as_deref().is_some_and(is_lossless_codec);
+    let plan = if options.format == OutputFormat::Opus {
+        plan_bitrate_for_channels(
+            options.quality,
+            source_kbps,
+            source_is_lossless,
+            false,
+            source_channels,
+        )?
+    } else {
+        plan_bitrate(
+            options.quality,
+            source_kbps,
+            source_is_lossless,
+            options.format.is_lossless(),
+        )?
+    };
+    let mut preflight_warnings = source_warning.into_iter().collect::<Vec<_>>();
+    if source_audio_streams > 1 {
+        preflight_warnings.push(
+            Message::new("warning.multipleAudioStreams")
+                .with("count", source_audio_streams)
+                .es(format!(
+                    "Se detectaron {source_audio_streams} pistas de audio; solo se convirtió la primera."
+                )),
+        );
+    }
+    if options.dry_run {
+        return Ok(planned_result(options, plan, preflight_warnings));
     }
     // Evita recodificar un Opus cuando la salida no mejora su bitrate.
     if let Some(source_kbps) = source_kbps
@@ -266,11 +285,18 @@ pub fn convert_file_with_cancel(
     };
     let normalization_warning = if options.normalize && options.format == OutputFormat::Opus {
         normalize_opus(&temp_path, &options.ffmpeg, options.target_lufs)
-            .err()
-            .map(|error| {
+            .map(|peak_limited| {
+                peak_limited.then(|| {
+                    Message::new("warning.normalizationPeakLimited")
+                        .es("La ganancia se limitó para respetar el techo de pico verdadero; el audio puede quedar por debajo del objetivo LUFS.")
+                })
+            })
+            .unwrap_or_else(|error| {
                 tracing::warn!(error = %error, "normalization failed");
-                Message::new("warning.normalizationFailed")
-                    .es("No se pudo normalizar el volumen; el audio se convirtió igualmente.")
+                Some(
+                    Message::new("warning.normalizationFailed")
+                        .es("No se pudo normalizar el volumen; el audio se convirtió igualmente."),
+                )
             })
     } else {
         None
@@ -279,7 +305,7 @@ pub fn convert_file_with_cancel(
         .map_err(|error| io_error(&options.destination, error))?;
 
     let mut warnings = plan.warning.clone().into_iter().collect::<Vec<_>>();
-    warnings.extend(source_warning);
+    warnings.extend(preflight_warnings);
     warnings.extend(cover_warning);
     warnings.extend(cleanup_warning);
     warnings.extend(normalization_warning);
@@ -345,14 +371,20 @@ fn run_ffmpeg(
     }
 }
 
-fn normalize_opus(path: &Path, ffmpeg: &Path, target_lufs: f32) -> Result<()> {
+fn normalize_opus(path: &Path, ffmpeg: &Path, target_lufs: f32) -> Result<bool> {
     let analysis = crate::audio_analysis::analyze_audio(path, Some(ffmpeg))?;
     let measured_lufs = analysis.integrated_lufs.ok_or_else(|| {
         CoreError::InvalidInput("No se pudo medir el loudness integrado de la salida.".to_owned())
     })?;
-    let gain = crate::r128::gain_for_target_lufs(measured_lufs, f64::from(target_lufs))?;
+    let loudness_gain = crate::r128::gain_for_target_lufs(measured_lufs, f64::from(target_lufs))?;
+    let gain = crate::r128::gain_for_target_lufs_with_peak(
+        measured_lufs,
+        analysis.true_peak_dbfs,
+        f64::from(target_lufs),
+        -1.0,
+    )?;
     crate::r128::apply_opus_gain(path, gain, false)?;
-    Ok(())
+    Ok(gain < loudness_gain - 0.001)
 }
 
 fn planned_result(
@@ -386,35 +418,53 @@ fn opus_bitrate_kbps(path: &Path) -> Option<u16> {
 #[derive(Debug, Clone, Default)]
 struct SourceMedia {
     bitrate_kbps: Option<u16>,
+    bitrate_is_estimated: bool,
     duration_seconds: Option<f64>,
     codec: Option<String>,
     channels: Option<u32>,
+    audio_streams: usize,
 }
 
 fn source_bitrate(
     options: &ConversionOptions,
     known_source_kbps: Option<u16>,
     skip_probe: bool,
-) -> (Option<u16>, Option<Message>) {
+) -> (
+    Option<u16>,
+    Option<Message>,
+    Option<u32>,
+    usize,
+    Option<String>,
+) {
     if skip_probe {
-        return (None, None);
+        let media = lofty_source_media(&options.source).unwrap_or_default();
+        return (None, None, media.channels, media.audio_streams, media.codec);
     }
     if let Some(bitrate) = known_source_kbps.filter(|bitrate| *bitrate > 0) {
-        return (Some(bitrate), None);
+        let media = lofty_source_media(&options.source).unwrap_or_default();
+        return (
+            Some(bitrate),
+            None,
+            media.channels,
+            media.audio_streams,
+            media.codec,
+        );
     }
 
     let SourceMedia {
         bitrate_kbps,
+        bitrate_is_estimated,
         duration_seconds,
         codec,
         channels,
+        audio_streams,
     } = probe_source_media(&options.source, &options.ffmpeg);
-    if let Some(bitrate) = bitrate_kbps.filter(|bitrate| *bitrate > 0) {
-        return (Some(bitrate), None);
+    if !bitrate_is_estimated && let Some(bitrate) = bitrate_kbps.filter(|bitrate| *bitrate > 0) {
+        return (Some(bitrate), None, channels, audio_streams, codec);
     }
     let mut details = Vec::new();
-    if let Some(codec) = codec.filter(|codec| !codec.is_empty()) {
-        details.push(codec);
+    if let Some(codec) = codec.as_ref().filter(|codec| !codec.is_empty()) {
+        details.push(codec.clone());
     }
     if let Some(channels) = channels.filter(|channels| *channels > 0) {
         details.push(format!(
@@ -431,7 +481,7 @@ fn source_bitrate(
         .map(|duration| format!(" Se detectó una duración de {duration:.1} s."))
         .unwrap_or_default();
     let text = format!(
-        "No se pudo leer el bitrate del original{detail_hint} Se usará la calidad elegida sin compararla con el original.{duration_hint}"
+        "No se pudo leer con fiabilidad el bitrate de audio del original{detail_hint} Se usará la calidad elegida sin limitarla por el tamaño total del archivo.{duration_hint}"
     );
     let message = duration_seconds
         .map(|duration| {
@@ -440,27 +490,46 @@ fn source_bitrate(
                 .es(&text)
         })
         .unwrap_or_else(|| Message::new("warning.bitrateUnknown").es(&text));
-    (None, Some(message))
+    (None, Some(message), channels, audio_streams, codec)
+}
+
+fn is_lossless_codec(codec: &str) -> bool {
+    matches!(codec, "alac" | "flac" | "ape") || codec.starts_with("pcm_")
 }
 
 /// Lee bitrate y duración con lofty y completa lo que falte con la salida
 /// informativa de `ffmpeg -i`. No depende de ffprobe.
 fn probe_source_media(source: &Path, ffmpeg: &Path) -> SourceMedia {
     let lofty = lofty_source_media(source).unwrap_or_default();
-    if lofty.bitrate_kbps.is_some() && lofty.duration_seconds.is_some() {
+    let may_contain_multiple_audio_streams = matches!(
+        AudioFormat::from_path(source),
+        Some(AudioFormat::M4a | AudioFormat::Ogg)
+    );
+    if lofty.bitrate_kbps.is_some()
+        && !lofty.bitrate_is_estimated
+        && lofty.duration_seconds.is_some()
+        && lofty.channels.is_some()
+        && !may_contain_multiple_audio_streams
+    {
         return lofty;
     }
     let fallback = ffmpeg_source_media(source, ffmpeg);
     let duration_seconds = lofty.duration_seconds.or(fallback.duration_seconds);
-    let bitrate_kbps = lofty
-        .bitrate_kbps
-        .or(fallback.bitrate_kbps)
-        .or_else(|| estimated_bitrate_kbps(source, duration_seconds));
+    let reliable_bitrate = (!lofty.bitrate_is_estimated)
+        .then_some(lofty.bitrate_kbps)
+        .flatten()
+        .or(fallback.bitrate_kbps.filter(|bitrate| *bitrate > 0));
+    let estimated_bitrate = reliable_bitrate
+        .is_none()
+        .then(|| estimated_bitrate_kbps(source, duration_seconds))
+        .flatten();
     SourceMedia {
-        bitrate_kbps,
+        bitrate_kbps: reliable_bitrate.or(estimated_bitrate),
+        bitrate_is_estimated: reliable_bitrate.is_none() && estimated_bitrate.is_some(),
         duration_seconds,
-        codec: lofty.codec.or(fallback.codec),
+        codec: fallback.codec.or(lofty.codec),
         channels: lofty.channels.or(fallback.channels),
+        audio_streams: fallback.audio_streams.max(lofty.audio_streams),
     }
 }
 
@@ -476,14 +545,15 @@ fn lofty_source_media(path: &Path) -> Option<SourceMedia> {
     let bitrate_kbps = properties
         .audio_bitrate()
         .filter(|bitrate| *bitrate > 0)
-        .map(|bitrate| bitrate.min(u32::from(u16::MAX)) as u16)
-        .or_else(|| estimated_bitrate_kbps(path, duration_seconds));
+        .map(|bitrate| bitrate.min(u32::from(u16::MAX)) as u16);
     let channels = properties.channels().map(u32::from);
     (bitrate_kbps.is_some() || duration_seconds.is_some()).then_some(SourceMedia {
         bitrate_kbps,
+        bitrate_is_estimated: false,
         duration_seconds,
         codec,
         channels,
+        audio_streams: 0,
     })
 }
 
@@ -534,24 +604,17 @@ fn parse_ffmpeg_media_info(text: &str) -> SourceMedia {
         Some(hours * 3600.0 + minutes * 60.0 + seconds)
     });
     let bitrate_regex = Regex::new(r"(?i)(\d+)\s*kb/s").expect("static regex");
-    let audio_line = text
+    let audio_lines = text
         .lines()
-        .find(|line| line.contains("Audio:"))
-        .unwrap_or(text);
+        .filter(|line| line.contains("Audio:"))
+        .collect::<Vec<_>>();
+    let audio_line = audio_lines.first().copied().unwrap_or(text);
     let bitrate_kbps = bitrate_regex
         .captures_iter(audio_line)
         .filter_map(|captures| captures.get(1)?.as_str().parse::<u32>().ok())
         .next()
         .map(|bitrate| bitrate.min(u32::from(u16::MAX)) as u16)
-        .filter(|bitrate| *bitrate > 0)
-        .or_else(|| {
-            bitrate_regex
-                .captures_iter(text)
-                .filter_map(|captures| captures.get(1)?.as_str().parse::<u32>().ok())
-                .next()
-                .map(|bitrate| bitrate.min(u32::from(u16::MAX)) as u16)
-                .filter(|bitrate| *bitrate > 0)
-        });
+        .filter(|bitrate| *bitrate > 0);
     let codec = audio_line
         .split_once("Audio:")
         .map(|(_, rest)| rest)
@@ -576,12 +639,24 @@ fn parse_ffmpeg_media_info(text: &str) -> SourceMedia {
                 .expect("static regex")
                 .captures(audio_line)
                 .and_then(|captures| captures.get(1)?.as_str().parse::<u32>().ok())
+        })
+        .or_else(|| {
+            Regex::new(r"\b(\d+)\.(\d+)\b")
+                .expect("static regex")
+                .captures(audio_line)
+                .and_then(|captures| {
+                    let main = captures.get(1)?.as_str().parse::<u32>().ok()?;
+                    let low_frequency = captures.get(2)?.as_str().parse::<u32>().ok()?;
+                    Some(main + low_frequency)
+                })
         });
     SourceMedia {
         bitrate_kbps,
+        bitrate_is_estimated: false,
         duration_seconds,
         codec,
         channels,
+        audio_streams: audio_lines.len(),
     }
 }
 
@@ -722,9 +797,16 @@ mod tests {
         .unwrap();
         assert_eq!(result.bitrate_kbps, Some(192));
         let warning = result.warning_es.unwrap();
-        assert!(warning.contains("No se pudo leer el bitrate"));
+        assert!(warning.contains("No se pudo leer con fiabilidad el bitrate"));
         assert!(!warning.contains("--source-kbps"));
         assert!(!warning.contains("ffprobe"));
+    }
+
+    #[test]
+    fn recognizes_lossless_audio_codecs_inside_containers() {
+        assert!(is_lossless_codec("alac"));
+        assert!(is_lossless_codec("pcm_s24le"));
+        assert!(!is_lossless_codec("aac"));
     }
 
     #[test]
@@ -738,6 +820,38 @@ mod tests {
         assert!((media.duration_seconds.unwrap() - 201.45).abs() < 0.01);
         assert_eq!(media.codec.as_deref(), Some("mp3"));
         assert_eq!(media.channels, Some(2));
+    }
+
+    #[test]
+    fn parses_multiple_audio_streams_from_ffmpeg_stderr() {
+        let info = r#"
+            Duration: 00:01:00.00, start: 0.000000, bitrate: 192 kb/s
+            Stream #0:0: Audio: aac, 48000 Hz, stereo, fltp, 128 kb/s
+            Stream #0:1: Audio: aac, 48000 Hz, mono, fltp, 64 kb/s
+        "#;
+        let media = parse_ffmpeg_media_info(info);
+        assert_eq!(media.audio_streams, 2);
+        assert_eq!(media.channels, Some(2));
+        assert_eq!(media.bitrate_kbps, Some(128));
+    }
+
+    #[test]
+    fn parses_three_point_zero_channel_layout() {
+        let info = "Stream #0:0: Audio: flac, 48000 Hz, 3.0, s32";
+        let media = parse_ffmpeg_media_info(info);
+        assert_eq!(media.channels, Some(3));
+    }
+
+    #[test]
+    fn ignores_container_bitrate_when_audio_stream_bitrate_is_unknown() {
+        let info = r#"
+            Duration: 00:01:00.00, start: 0.000000, bitrate: 192 kb/s
+            Stream #0:0: Audio: aac, 48000 Hz, stereo, fltp
+        "#;
+        let media = parse_ffmpeg_media_info(info);
+        assert_eq!(media.bitrate_kbps, None);
+        assert_eq!(media.channels, Some(2));
+        assert_eq!(media.audio_streams, 1);
     }
 
     fn available_ffmpeg() -> Option<PathBuf> {

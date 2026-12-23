@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.6
+
+- Ajustada la selección automática de bitrate Opus según canales y tasa fiable del original.
+- La conversión ignora estimaciones basadas en el tamaño total, identifica ALAC en M4A y avisa sobre pistas de audio adicionales.
+- Normalización de conversión protegida por un techo de pico verdadero.
+
 ## 0.9.5
 
 - Unificados botones, campos, etiquetas e iconos con una escala visual común.

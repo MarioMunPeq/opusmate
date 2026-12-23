@@ -53,16 +53,45 @@ pub fn plan_bitrate(
     source_is_lossless: bool,
     output_is_lossless: bool,
 ) -> Result<BitratePlan> {
+    plan_bitrate_for_channels(
+        choice,
+        source_kbps,
+        source_is_lossless,
+        output_is_lossless,
+        None,
+    )
+}
+
+/// Plans an automatic bitrate with a channel-aware default.
+/// Explicit quality choices continue to use their selected value.
+pub fn plan_bitrate_for_channels(
+    choice: BitrateChoice,
+    source_kbps: Option<u16>,
+    source_is_lossless: bool,
+    output_is_lossless: bool,
+    source_channels: Option<u32>,
+) -> Result<BitratePlan> {
     let requested = resolve_bitrate(choice)?;
     let automatic = choice == BitrateChoice::Auto;
     let mut bitrate_kbps = if automatic {
-        match (source_kbps, source_is_lossless) {
-            (Some(source), false) => QUALITY_PRESETS_KBPS
-                .into_iter()
-                .filter(|preset| *preset <= source)
-                .max()
-                .unwrap_or(source),
+        let channel_target = match source_channels {
+            Some(1) => 64,
+            Some(2) => 128,
+            Some(3..=4) => 160,
+            Some(5..=6) => 192,
+            Some(7..=u32::MAX) => 256,
             _ => DEFAULT_BITRATE_KBPS,
+        };
+        match source_kbps.filter(|_| !source_is_lossless) {
+            Some(source) => {
+                let source_ceiling = QUALITY_PRESETS_KBPS
+                    .into_iter()
+                    .filter(|preset| *preset <= source)
+                    .max()
+                    .unwrap_or(source);
+                channel_target.min(source_ceiling)
+            }
+            None => channel_target,
         }
     } else {
         requested
@@ -133,5 +162,27 @@ mod tests {
     #[test]
     fn rejects_custom_quality_outside_the_ui_range() {
         assert!(resolve_bitrate(BitrateChoice::Custom(320)).is_err());
+    }
+
+    #[test]
+    fn automatic_opus_quality_uses_channel_count_when_source_rate_is_unavailable() {
+        for (channels, expected) in [(1, 64), (2, 128), (4, 160), (6, 192), (8, 256)] {
+            let plan =
+                plan_bitrate_for_channels(BitrateChoice::Auto, None, true, false, Some(channels))
+                    .unwrap();
+            assert_eq!(plan.bitrate_kbps, expected, "{channels} channels");
+        }
+    }
+
+    #[test]
+    fn automatic_channel_profile_still_respects_known_lossy_source_rate() {
+        let plan = plan_bitrate_for_channels(BitrateChoice::Auto, Some(100), false, false, Some(2))
+            .unwrap();
+        assert_eq!(plan.bitrate_kbps, 96);
+
+        let high_rate =
+            plan_bitrate_for_channels(BitrateChoice::Auto, Some(320), false, false, Some(2))
+                .unwrap();
+        assert_eq!(high_rate.bitrate_kbps, 128);
     }
 }
