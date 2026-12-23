@@ -92,7 +92,7 @@ Provide a light theme ("Paper": warm off-white #f6f1ea, ink #1c1815, same ember 
 - Backend progress events: batch and throttle, never re-render the whole list per event; update only the affected row.
 - Everything bundled locally: fonts (woff2 subset), icons (inline SVG / sprite), no CDN, works offline. No heavy PNG/JPG decoration; use CSS/SVG.
 - Check bundle size before and after; the redesign must not noticeably increase it.
-- Target WebView2 (Windows) and WebKitGTK (Linux, weakest GPU). Avoid very recent CSS features without a fallback. Feature-detect anything fancy.
+- Target WebView2 on Windows, including integrated graphics. Avoid very recent CSS features without a fallback. Feature-detect anything fancy.
 
 ## Accessibility
 - Text contrast AA (4.5:1). Ember on graphite is fine for large text and UI; use `--accent-ink` text on ember buttons.

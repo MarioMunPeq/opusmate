@@ -1,6 +1,24 @@
 # Progreso de OpusMate
 
-Actualizado: 2026-12-22
+Actualizado: 2026-12-23
+
+## Preparación de la v0.9.9 (mega versión Windows)
+
+- Objetivo actualizado: la v0.9.9 reunirá las funciones pendientes priorizadas
+  del roadmap. El producto se mantiene solo para Windows 10/11; Linux y macOS
+  quedan fuera de alcance.
+- La v1.0 será de estabilización: errores, validación de paquetes, licencias,
+  instalación, desinstalación, actualización y documentación.
+- Revisión inicial del backend: la conversión usa libopus mediante FFmpeg,
+  omite recodificar Opus cuando no mejora el bitrate, y la normalización R128
+  limita la ganancia con el pico verdadero. Carátulas se buscan mediante
+  MusicBrainz y Cover Art Archive con caché local; falta mejorar la selección
+  de coincidencias y ampliar el enriquecimiento de metadatos.
+- Línea base antes de los cambios: Clippy y pruebas Rust del workspace pasan;
+  frontend `npm run lint` y `npm run build` pasan. Bundle JS principal:
+  435,83 KB sin comprimir / 125,06 KB gzip. Tras separar componentes bajo
+  demanda, el chunk inicial queda en 394,87 KB / 115,59 KB gzip (−9,4 % de
+  bytes iniciales; el total se conserva en chunks que se cargan al necesitarlos).
 
 ## Personalización y biblioteca (en curso)
 

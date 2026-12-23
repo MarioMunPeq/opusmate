@@ -49,6 +49,10 @@ calidad audible, y de paso limpia metadatos, carátulas y nombres de archivo.
 Está pensado para carpetas grandes: escaneo incremental, conversión en paralelo,
 vista previa antes de tocar nada y cancelación real cuando algo tarda demasiado.
 
+OpusMate se desarrolla y distribuye para **Windows 10/11**. La v0.9.9 está
+prevista como una versión grande de funciones; la v1.0 se centrará en estabilidad
+y revisión de los paquetes de salida.
+
 ## Demo y capturas
 
 > Las capturas que siguen pertenecen a la interfaz de la versión 0.8.5. Se

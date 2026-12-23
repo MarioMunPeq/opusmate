@@ -30,16 +30,19 @@ import {
   Tags,
   X,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PathField, SelectionPanel, type SelectionSummary } from "./components/SelectionControls";
 import { AccessibleSelect } from "./components/AccessibleSelect";
-import { FeatureWorkbench, type WorkbenchPalette } from "./components/FeatureWorkbench";
-import { FilenamePresets } from "./components/FilenamePresets";
-import { ConversionPresets } from "./components/ConversionPresets";
-import { SettingsPanel, type AppSettings } from "./components/SettingsPanel";
+import type { WorkbenchPalette } from "./components/FeatureWorkbench";
+import type { AppSettings } from "./components/SettingsPanel";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { isMessage, useI18n, type Message } from "./i18n";
 import { applyTheme, systemThemeMedia } from "./theme";
+
+const FeatureWorkbench = lazy(() => import("./components/FeatureWorkbench").then((module) => ({ default: module.FeatureWorkbench })));
+const FilenamePresets = lazy(() => import("./components/FilenamePresets").then((module) => ({ default: module.FilenamePresets })));
+const ConversionPresets = lazy(() => import("./components/ConversionPresets").then((module) => ({ default: module.ConversionPresets })));
+const SettingsPanel = lazy(() => import("./components/SettingsPanel").then((module) => ({ default: module.SettingsPanel })));
 
 type Section =
   | "convert"
@@ -1564,15 +1567,17 @@ function App() {
                     </div>
                   )}
                 </div>
-                <FeatureWorkbench
-                  section="library"
-                  paths={selectedTrackPaths.length ? selectedTrackPaths : selection.paths}
-                  settings={appSettings}
-                  inspectorTarget={inspectorTarget}
-                  paletteRef={workbenchPalette}
-                  onUndoAvailabilityChange={setUndoAvailable}
-                  onNotice={announce}
-                />
+                <Suspense fallback={null}>
+                  <FeatureWorkbench
+                    section="library"
+                    paths={selectedTrackPaths.length ? selectedTrackPaths : selection.paths}
+                    settings={appSettings}
+                    inspectorTarget={inspectorTarget}
+                    paletteRef={workbenchPalette}
+                    onUndoAvailabilityChange={setUndoAvailable}
+                    onNotice={announce}
+                  />
+                </Suspense>
               </>
             ) : section === "convert" ? (
               <div className="convert-panel">
@@ -1599,7 +1604,7 @@ function App() {
                     <span>{t("convert.quickOpus")}</span>
                     <small>{t("convert.quickOpusHint")}</small>
                   </button>
-                  <ConversionPresets
+                  <Suspense fallback={null}><ConversionPresets
                     value={{
                       format: convertFormat,
                       bitrate,
@@ -1630,7 +1635,7 @@ function App() {
                       localStorage.setItem(outputStorageKey, profile.outputFolder);
                       localStorage.setItem(preserveSubfoldersStorageKey, String(profile.preserveSubfolders));
                     }}
-                  />
+                  /></Suspense>
                   <details className="advanced-options">
                       <summary>{t("convert.advanced")}<ChevronDown size={15} aria-hidden="true" /></summary>
                     <div className="advanced-content">
@@ -1671,7 +1676,7 @@ function App() {
                     {convertTemplate !== "{original}" && <input value={convertTemplate} onChange={(event) => { customTemplate.current = event.target.value; setConvertTemplate(event.target.value); }} placeholder="{artist} - {title}" />}
                   </label>
                   {convertTemplate !== "{original}" && <p className="template-help">{t("convert.templateHelp")}</p>}
-                  {convertTemplate !== "{original}" && <FilenamePresets value={convertTemplate} onChange={(template) => { customTemplate.current = template; setConvertTemplate(template); }} />}
+                  {convertTemplate !== "{original}" && <Suspense fallback={null}><FilenamePresets value={convertTemplate} onChange={(template) => { customTemplate.current = template; setConvertTemplate(template); }} /></Suspense>}
                 </div>, inspectorTarget)}
                 {opusSourceCount > 0 && (
                   <p className="convert-hint">
@@ -1745,13 +1750,13 @@ function App() {
                 )}
               </div>
             ) : section === "settings" ? (
-              <SettingsPanel onNotice={announce} onSettingsSaved={(settings) => {
+              <Suspense fallback={null}><SettingsPanel onNotice={announce} onSettingsSaved={(settings) => {
                 savedFilenameTemplate.current = settings.filename_template;
                 localStorage.setItem(filenameTemplateStorageKey, settings.filename_template);
                 applySettings(settings);
-              }} onCheckUpdates={() => checkForUpdates(true)} />
+              }} onCheckUpdates={() => checkForUpdates(true)} /></Suspense>
             ) : (
-              <FeatureWorkbench
+              <Suspense fallback={null}><FeatureWorkbench
                 section={section}
                 paths={selection.paths}
                 settings={appSettings}
@@ -1759,7 +1764,7 @@ function App() {
                 paletteRef={workbenchPalette}
                 onUndoAvailabilityChange={setUndoAvailable}
                 onNotice={announce}
-              />
+              /></Suspense>
             )}
           </div>
         </div>

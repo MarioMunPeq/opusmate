@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.9 (en preparación)
+
+- Mega versión para Windows: funciones pendientes del roadmap, incluidas vigilancia, perfiles, historial, A/B, informes, identificación acústica, letras, carátulas/metadatos, ffmpeg reducido y automatización de calidad.
+- La v1.0 queda reservada para corrección de errores, revisión de paquetes/licencias y validación de instalación y actualización.
+
 ## 0.9.6
 
 - Ajustada la selección automática de bitrate Opus según canales y tasa fiable del original.

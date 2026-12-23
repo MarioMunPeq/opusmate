@@ -1,12 +1,12 @@
 ---
 name: opusmate-roadmap
-description: Implement the pending items of OpusMate's ROADMAP.md (phases 1, 3 and 4) safely and in order. Use whenever asked to add a roadmap feature (acoustic fingerprint, watch mode, device profiles, A/B player, lyrics, reports, undo history, trimmed ffmpeg, E2E tests, benchmarks, Linux/macOS, packaging, v1.0), to "continue the roadmap", or to decide what to build next.
+description: Implement the pending items of OpusMate's ROADMAP.md for the v0.9.9 mega release and Windows-only v1.0 stabilization. Use whenever asked to add a roadmap feature, continue the roadmap, or decide what to build next.
 ---
 
 # OpusMate: roadmap completion
 
 ## Context
-OpusMate is a Rust workspace (`crates/opusmate-core`, `opusmate-cli`) plus a Tauri 2 + React/TypeScript app in `apps/opusmate-app`. ROADMAP.md lists done and pending items. Current version: v0.8.5. Pending: Phase 1 (outreach), Phase 3 (smart features), Phase 4 (quality and reach).
+OpusMate is a Rust workspace (`crates/opusmate-core`, `opusmate-cli`) plus a Tauri 2 + React/TypeScript app in `apps/opusmate-app`. Target version: v0.9.9 mega release for Windows only. v1.0 is a stabilization release focused on bug fixes, package/license review, installation and updater verification, and documentation. Linux and macOS are out of scope.
 
 ## Hard rules
 - Do NOT make git commits or `git add`. The user reviews and commits.
@@ -15,7 +15,7 @@ OpusMate is a Rust workspace (`crates/opusmate-core`, `opusmate-cli`) plus a Tau
 - Every user-facing string goes in BOTH `es.json` and `en.json` (the key-parity test must pass).
 - UI work follows `docs/design/opusmate-ui.md`. Respect its performance budget.
 - Any network feature is opt-in, cached locally, rate-limited, and fails gracefully offline.
-- One roadmap item per session. Do not start the next one unprompted.
+- Work in small, reviewable increments. A user may explicitly authorize a multi-feature milestone; then keep its scope and dependencies visible.
 
 ## Workflow for every item
 1. **Plan first** (max 15 lines): files to touch, new dependencies (justify each), risks, how to test. Wait for approval if the plan adds dependencies or changes the data model.
@@ -27,7 +27,7 @@ OpusMate is a Rust workspace (`crates/opusmate-core`, `opusmate-cli`) plus a Tau
 7. **Report**: what changed, what was tested, what could not be verified, and the exact manual steps for the user to try it.
 
 ## Recommended order (highest value / lowest risk first)
-1. Phase 4 foundations: E2E tests (Playwright), benchmarks in CI (`criterion`), CI matrix for Linux/macOS. These protect everything after.
+1. Phase 4 foundations: E2E tests (Playwright), benchmarks in CI (`criterion`), and Windows release validation. These protect everything after.
 2. Exportable library reports (JSON/CSV/HTML) with total space saved.
 3. Global undo/history with timeline view.
 4. Watch mode (folder watching).
@@ -46,6 +46,6 @@ Phase 1 items (pin the repo, ask testers, community posts) are not code: only he
 - **Reports**: stream large libraries, do not build giant strings in memory; HTML report self-contained and offline.
 - **Undo/history**: log operations with enough info to revert (old paths, tags, backups); timeline UI is virtualized.
 - **Trimmed ffmpeg**: custom build with only needed codecs/muxers (opus, mp3, aac, flac, wav, common inputs). Keep LICENSE/THIRD-PARTY notices accurate. Verify every format the app advertises still works. Target well below the current ~128 MB.
-- **Linux/macOS**: Windows-only features (context menu, `shutdown /s`) must be feature-gated per OS with sane fallbacks. Portable/installed logic and updater differ per platform. Test WebKitGTK performance.
+- **Windows only**: context menu and `shutdown /s` remain Windows-specific. Keep portable/installed behavior, updater and WebView2 performance in the Windows release checks.
 - **E2E/benchmarks**: deterministic tiny audio fixtures in the repo (generated or very small), benchmarks that fail CI only on large regressions.
-- **Code signing, v1.0**: only if real usage justifies it; v1.0 = stable, documented, auto-updates, at least two platforms.
+- **Code signing, v1.0**: only if real usage justifies it; v1.0 = stable, documented, auto-updates and validated Windows packages.
