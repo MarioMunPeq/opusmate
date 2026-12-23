@@ -26,7 +26,7 @@ ALAC, FLAC, Opus, Vorbis, WMA, APE, AIFF y PCM. FFmpeg queda sin red, ffprobe
 ni ffplay. Los filtros `loudnorm`, `aresample` y `volume` siguen disponibles.
 También se incluye `lavfi/anullsrc` para los tests que generan audio sintético.
 
-MSYS2 necesita GCC UCRT64, make, NASM, YASM, pkgconf, libopus y LAME. El script
+MSYS2 necesita GCC UCRT64, make, NASM, pkgconf, libopus y LAME. El script
 valida el commit y las versiones de las bibliotecas, compila con optimización
 de tamaño, strip y garbage collection de secciones, copia FFmpeg y genera un
 aviso combinado para LGPL y las bibliotecas enlazadas. `npm run prepare:ffmpeg`

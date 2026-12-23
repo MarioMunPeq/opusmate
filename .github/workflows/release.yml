@@ -74,7 +74,7 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: git make nasm yasm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-opus mingw-w64-ucrt-x86_64-lame mingw-w64-ucrt-x86_64-pkgconf
+          install: git make nasm mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-opus mingw-w64-ucrt-x86_64-lame mingw-w64-ucrt-x86_64-pkgconf
 
       - name: Compilar FFmpeg reducido
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
