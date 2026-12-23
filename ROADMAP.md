@@ -193,12 +193,13 @@ actualización, desinstalación y recuperación de datos, y cerrar la
 documentación de Windows.
 
 - [ ] 💡 **Identificación por huella acústica** (AcoustID/Chromaprint + MusicBrainz) para etiquetar canciones sin metadatos, con caché local y revisión manual de las dudosas
-- [ ] 💡 **Modo vigilancia**: una carpeta de descargas que se convierte y limpia sola al aparecer archivos nuevos
-- [ ] 💡 **Perfiles de dispositivo** (móvil, coche, USB) con sincronización de solo lo nuevo
-- [ ] Comparador A/B con reproductor sincronizado y forma de onda/espectrograma más completos
-- [ ] Búsqueda de letras e incrustación opcional
+- [x] **Modo vigilancia**: carpeta recursiva de Windows con eventos nativos, espera a que el archivo se estabilice y convierte los archivos nuevos con los ajustes actuales. Ignora archivos previos y evita recursión con las salidas de OpusMate.
+- [x] Perfiles de salida por dispositivo (móvil, coche, USB) con formato, calidad, destino y omisión segura de archivos cuyo destino ya existe
+- [x] Comparador A/B con reproducción sincronizada, forma de onda/espectro e igualación de volumen basada en LUFS
+- [x] Búsqueda opcional de letras en LRCLIB, caché local, vista previa y copia de seguridad antes de incrustarlas
 - [x] Exportar informes JSON/CSV/HTML desde la herramienta de informes; el HTML es autónomo y escapa los valores para evitar ejecutar etiquetas insertadas.
-- [ ] Añadir al informe de biblioteca el total de espacio ahorrado y un resumen calculado desde el historial de conversiones.
+- [x] Mostrar en Biblioteca el ahorro total y la reducción calculada desde el historial de conversiones.
+- [x] Exportar un informe completo de biblioteca (JSON/CSV/HTML) con resumen y pistas; el selector permite guardar el archivo desde Biblioteca.
 - [x] Historial persistente de las operaciones reversibles, con línea de tiempo y deshacer desde la app
 - [ ] ffmpeg recortado (solo los códecs necesarios) para reducir el tamaño del paquete (hoy ~128 MB)
 

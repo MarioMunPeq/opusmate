@@ -14,6 +14,7 @@ use crate::duplicates::hash_file_with_progress;
 use crate::formats::AudioFormat;
 use crate::metatags::{TagSnapshot, first_value, read_tag_snapshot};
 use crate::progress::{NoProgress, ProgressSink};
+use crate::reports::{ReportFormat, ReportResult, write_report};
 use crate::{CoreError, Result, error::io_error};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -48,6 +49,96 @@ pub struct LibraryStats {
     pub total_bytes: u64,
     pub pending: usize,
     pub converted: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LibraryReportRow {
+    pub record_type: String,
+    pub track_count: Option<usize>,
+    pub original_bytes: Option<u64>,
+    pub converted_bytes: Option<u64>,
+    pub saved_bytes: Option<i64>,
+    pub reduction_percent: Option<f64>,
+    pub path: Option<String>,
+    pub format: Option<String>,
+    pub status: Option<String>,
+    pub artist: Option<String>,
+    pub title: Option<String>,
+    pub album: Option<String>,
+    pub file_bytes: Option<u64>,
+    pub converted_path: Option<String>,
+    pub has_cover: Option<bool>,
+    pub bitrate_kbps: Option<u32>,
+    pub duration_seconds: Option<f64>,
+    pub warning: Option<String>,
+}
+
+pub fn export_library_report(
+    database: &Path,
+    output: &Path,
+    format: ReportFormat,
+    dry_run: bool,
+) -> Result<ReportResult> {
+    if output.exists() && !dry_run {
+        return Err(CoreError::InvalidInput(format!(
+            "Ya existe un informe de biblioteca en {}; elige otra ruta para no sobrescribirlo.",
+            output.display()
+        )));
+    }
+    let stats = library_stats(database)?;
+    let savings = library_conversion_savings(database)?;
+    let mut rows = vec![LibraryReportRow {
+        record_type: "summary".to_owned(),
+        track_count: Some(stats.total),
+        original_bytes: Some(savings.original_bytes),
+        converted_bytes: Some(savings.converted_bytes),
+        saved_bytes: Some(savings.saved_bytes),
+        reduction_percent: savings.reduction_percent,
+        path: None,
+        format: None,
+        status: None,
+        artist: None,
+        title: None,
+        album: None,
+        file_bytes: None,
+        converted_path: None,
+        has_cover: None,
+        bitrate_kbps: None,
+        duration_seconds: None,
+        warning: None,
+    }];
+    let page_size = 1000;
+    let mut offset = 0;
+    loop {
+        let page =
+            list_library_filtered_page(database, None, None, "title", true, page_size, offset)?;
+        let page_len = page.len();
+        rows.extend(page.into_iter().map(|entry| LibraryReportRow {
+            record_type: "track".to_owned(),
+            track_count: None,
+            original_bytes: None,
+            converted_bytes: None,
+            saved_bytes: None,
+            reduction_percent: None,
+            path: Some(crate::paths::to_display(&entry.path)),
+            format: Some(entry.format),
+            status: Some(entry.status),
+            artist: Some(entry.artist),
+            title: Some(entry.title),
+            album: Some(entry.album),
+            file_bytes: Some(entry.size_bytes),
+            converted_path: None,
+            has_cover: Some(entry.has_cover),
+            bitrate_kbps: entry.bitrate_kbps,
+            duration_seconds: entry.duration_seconds,
+            warning: entry.warning,
+        }));
+        if page_len < page_size {
+            break;
+        }
+        offset = offset.saturating_add(page_len);
+    }
+    write_report(output, &rows, format, dry_run)
 }
 
 pub fn scan_library(root: &Path, database: &Path) -> Result<LibraryScanSummary> {
@@ -725,6 +816,29 @@ mod tests {
         assert_eq!(
             crate::paths::canonicalize(&converted[0].path).unwrap(),
             crate::paths::canonicalize(&music.join("track.mp3")).unwrap()
+        );
+    }
+
+    #[test]
+    fn exports_library_rows_with_a_conversion_savings_summary() {
+        let temp = tempfile::tempdir().unwrap();
+        let music = temp.path().join("music");
+        std::fs::create_dir_all(&music).unwrap();
+        let track = music.join("track.mp3");
+        let database = temp.path().join("library.sqlite3");
+        std::fs::write(&track, b"small fixture").unwrap();
+        scan_library(&music, &database).unwrap();
+        let output = temp.path().join("library.json");
+        export_library_report(&database, &output, ReportFormat::Json, false).unwrap();
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["record_type"], "summary");
+        assert_eq!(rows[0]["track_count"], 1);
+        assert_eq!(rows[1]["record_type"], "track");
+        assert_eq!(
+            rows[1]["path"].as_str().unwrap().to_lowercase(),
+            crate::paths::to_display(&track).to_lowercase()
         );
     }
 

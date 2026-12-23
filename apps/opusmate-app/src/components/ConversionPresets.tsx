@@ -14,6 +14,7 @@ export interface ConversionPresetValues {
   sameFolder: boolean;
   outputFolder: string;
   preserveSubfolders: boolean;
+  syncOnlyNew: boolean;
 }
 
 interface ConversionPreset extends ConversionPresetValues {
@@ -35,8 +36,9 @@ function readPresets(): ConversionPreset[] {
       typeof item.normalize === "boolean" && typeof item.cleanTags === "boolean" &&
       typeof item.copyCovers === "boolean" && typeof item.targetLufs === "number" && item.targetLufs >= -30 && item.targetLufs <= -5 &&
       typeof item.filenameTemplate === "string" && typeof item.sameFolder === "boolean" &&
-      typeof item.outputFolder === "string" && typeof item.preserveSubfolders === "boolean",
-    ).slice(0, 20);
+      typeof item.outputFolder === "string" && typeof item.preserveSubfolders === "boolean" &&
+      (item.syncOnlyNew === undefined || typeof item.syncOnlyNew === "boolean"),
+    ).map((item) => ({ ...item, syncOnlyNew: item.syncOnlyNew === true })).slice(0, 20);
   } catch {
     return [];
   }
@@ -48,7 +50,7 @@ function equalValues(left: ConversionPresetValues, right: ConversionPresetValues
     left.cleanTags === right.cleanTags && left.copyCovers === right.copyCovers &&
     left.targetLufs === right.targetLufs && left.filenameTemplate === right.filenameTemplate &&
     left.sameFolder === right.sameFolder && left.outputFolder === right.outputFolder &&
-    left.preserveSubfolders === right.preserveSubfolders;
+    left.preserveSubfolders === right.preserveSubfolders && left.syncOnlyNew === right.syncOnlyNew;
 }
 
 export function ConversionPresets({ value, onApply }: {

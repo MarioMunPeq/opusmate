@@ -1,17 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use notify::{RecursiveMode, Watcher};
 use opusmate_core::bitrate::BitrateChoice;
 use opusmate_core::config::{Config, load_config, save_config};
 use opusmate_core::convert::{ConversionOptions, ConversionResult, convert_file_with_cancel};
 use opusmate_core::formats::{AudioFormat, OutputFormat};
 use opusmate_core::library::{
-    LibraryEntry, LibraryScanSummary, LibraryStats, library_stats, list_library_filtered_page,
+    LibraryEntry, LibraryScanSummary, LibraryStats, export_library_report,
+    library_conversion_savings, library_stats, list_library_filtered_page,
     scan_library_with_progress,
 };
 use opusmate_core::message::Message;
@@ -43,6 +45,7 @@ fn elapsed_since_start() -> u128 {
 struct AppState {
     operations: Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>,
     undo: Mutex<Vec<tools::UndoHistoryRecord>>,
+    watchers: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 fn save_history(app: &tauri::AppHandle, state: &AppState) {
@@ -294,6 +297,8 @@ struct QueueConversionOptions {
     same_folder: bool,
     #[serde(default)]
     preserve_subfolders: bool,
+    #[serde(default)]
+    sync_only_new: bool,
     format: String,
     quality: String,
     target_lufs: f32,
@@ -402,6 +407,184 @@ async fn get_library_stats(database: String) -> Result<LibraryStats, Message> {
         "library stats loaded"
     );
     result
+}
+
+#[tauri::command]
+async fn get_library_savings(
+    database: String,
+) -> Result<opusmate_core::compare::LibrarySavings, Message> {
+    tauri::async_runtime::spawn_blocking(move || {
+        library_conversion_savings(&PathBuf::from(database)).map_err(|error| error.to_message())
+    })
+    .await
+    .map_err(|error| {
+        Message::new("error.statsJoinFailed")
+            .with("detail", &error)
+            .es(format!("No se pudieron cargar los ahorros: {error}"))
+    })?
+}
+
+#[tauri::command]
+async fn export_library_report_command(
+    database: String,
+    output: String,
+    format: String,
+) -> Result<serde_json::Value, Message> {
+    let report_format = match format.as_str() {
+        "csv" => opusmate_core::reports::ReportFormat::Csv,
+        "html" => opusmate_core::reports::ReportFormat::Html,
+        _ => opusmate_core::reports::ReportFormat::Json,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        export_library_report(
+            &PathBuf::from(database),
+            &PathBuf::from(output),
+            report_format,
+            false,
+        )
+        .map(|report| serde_json::json!({"path": report.path, "records": report.records.saturating_sub(1)}))
+        .map_err(|error| error.to_message())
+    })
+    .await
+    .map_err(|error| {
+        Message::new("error.statsJoinFailed")
+            .with("detail", &error)
+            .es(format!("Falló la exportación de Biblioteca: {error}"))
+    })?
+}
+
+#[tauri::command]
+fn start_watch_folder(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    watcher_id: String,
+    folder: String,
+) -> Result<(), Message> {
+    let root = PathBuf::from(opusmate_core::paths::clean_path_string(&folder));
+    if !root.is_dir() {
+        return Err(Message::new("error.watchFolder")
+            .with("path", root.display())
+            .es(format!(
+                "La carpeta de vigilancia no existe: {}",
+                root.display()
+            )));
+    }
+    let enabled_at = SystemTime::now();
+    let (sender, receiver) = mpsc::channel();
+    let mut watcher = notify::recommended_watcher(move |result| {
+        let _ = sender.send(result);
+    })
+    .map_err(|error| {
+        Message::new("error.watchStart")
+            .with("detail", &error)
+            .es(format!("No se pudo iniciar la vigilancia: {error}"))
+    })?;
+    watcher
+        .watch(&root, RecursiveMode::Recursive)
+        .map_err(|error| {
+            Message::new("error.watchStart")
+                .with("detail", &error)
+                .es(format!("No se pudo vigilar {}: {error}", root.display()))
+        })?;
+    let selection =
+        inspect_paths(std::slice::from_ref(&root)).map_err(|error| error.to_message())?;
+    let seen = selection
+        .paths
+        .into_iter()
+        .filter(|path| {
+            std::fs::metadata(path)
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|modified| modified <= enabled_at)
+        })
+        .map(|path| watch_path_key(&path))
+        .collect::<HashSet<_>>();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut watchers = state.watchers.lock().map_err(|_| {
+            Message::new("error.stateLock").es("No se pudo acceder al estado de vigilancia.")
+        })?;
+        if watchers.contains_key(&watcher_id) {
+            return Err(Message::new("error.watchExists").es("La carpeta ya se está vigilando."));
+        }
+        watchers.insert(watcher_id.clone(), Arc::clone(&stop));
+    }
+    let worker_id = watcher_id;
+    std::thread::spawn(move || {
+        let _watcher = watcher;
+        let mut pending = HashMap::<PathBuf, (u64, Option<SystemTime>, u8)>::new();
+        while !stop.load(Ordering::Relaxed) {
+            match receiver.recv_timeout(Duration::from_secs(1)) {
+                Ok(Ok(event)) => {
+                    for path in event.paths {
+                        if path.is_file()
+                            && AudioFormat::from_path(&path).is_some()
+                            && !seen.contains(&watch_path_key(&path))
+                        {
+                            pending.entry(path).or_insert((0, None, 0));
+                        }
+                    }
+                }
+                Ok(Err(error)) => {
+                    let _ = app.emit(
+                        "watch-error",
+                        serde_json::json!({"watcherId": worker_id, "detail": error.to_string()}),
+                    );
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let mut ready = Vec::new();
+                    pending.retain(|path, (previous_size, previous_modified, stable_rounds)| {
+                        let Ok(metadata) = std::fs::metadata(path) else {
+                            return false;
+                        };
+                        let modified = metadata.modified().ok();
+                        if metadata.len() > 0
+                            && metadata.len() == *previous_size
+                            && modified == *previous_modified
+                        {
+                            *stable_rounds = stable_rounds.saturating_add(1);
+                        } else {
+                            *stable_rounds = 0;
+                        }
+                        *previous_size = metadata.len();
+                        *previous_modified = modified;
+                        if *stable_rounds >= 2 {
+                            ready.push(path.clone());
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    for path in ready {
+                        let _ = app.emit(
+                            "watch-candidate",
+                            serde_json::json!({
+                                "watcherId": worker_id,
+                                "path": opusmate_core::paths::to_display(&path),
+                            }),
+                        );
+                    }
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+fn watch_path_key(path: &Path) -> String {
+    opusmate_core::paths::to_display(path)
+        .replace('/', "\\")
+        .to_lowercase()
+}
+
+#[tauri::command]
+fn stop_watch_folder(state: State<'_, AppState>, watcher_id: String) {
+    if let Ok(mut watchers) = state.watchers.lock()
+        && let Some(stop) = watchers.remove(&watcher_id)
+    {
+        stop.store(true, Ordering::Relaxed);
+    }
 }
 
 #[tauri::command]
@@ -892,6 +1075,7 @@ fn conversion_destination(
     format: OutputFormat,
     template: &str,
     clean_tags: bool,
+    sync_only_new: bool,
     used: &mut HashSet<String>,
 ) -> Result<PathBuf, Message> {
     let tags = read_tags(source).unwrap_or_default();
@@ -922,6 +1106,9 @@ fn conversion_destination(
     loop {
         let destination = output_dir.join(format!("{candidate}.{extension}"));
         let key = destination.to_string_lossy().to_lowercase();
+        if sync_only_new && destination.exists() {
+            return Ok(destination);
+        }
         if !destination.exists() && used.insert(key) {
             return Ok(destination);
         }
@@ -1083,6 +1270,7 @@ async fn preview_conversion_destination(
     format: String,
     filename_template: String,
     clean_tags: bool,
+    sync_only_new: bool,
 ) -> Result<String, Message> {
     let source = PathBuf::from(opusmate_core::paths::clean_path_string(&source));
     let source_paths = source_paths
@@ -1117,6 +1305,7 @@ async fn preview_conversion_destination(
             output_format,
             &template,
             clean_tags,
+            sync_only_new,
             &mut HashSet::new(),
         )
         .map(|destination| opusmate_core::paths::clean_path_string(&destination.to_string_lossy()))
@@ -1143,6 +1332,7 @@ async fn convert_queue(
         output_directory,
         same_folder,
         preserve_subfolders,
+        sync_only_new,
         format,
         quality,
         target_lufs,
@@ -1228,6 +1418,7 @@ async fn convert_queue(
                 output_format,
                 &template,
                 clean_tags,
+                sync_only_new,
                 &mut destinations,
             ) {
                 Ok(destination) => destination,
@@ -1241,6 +1432,17 @@ async fn convert_queue(
                     continue;
                 }
             };
+
+            if sync_only_new && destination.exists() {
+                items.push(serde_json::json!({
+                    "source": source,
+                    "destination": destination,
+                    "status": "skipped",
+                    "warning": Message::new("convert.sync.existing")
+                        .es("El destino ya existe; se ha omitido.")
+                }));
+                continue;
+            }
 
             task_progress.update(index, total, source);
             let _ = app_for_task.emit(
@@ -1612,6 +1814,10 @@ fn main() {
             app_paths,
             scan_music_library,
             get_library_stats,
+            get_library_savings,
+            export_library_report_command,
+            start_watch_folder,
+            stop_watch_folder,
             list_library_tracks,
             analyze_tool,
             apply_tool,
@@ -1647,6 +1853,43 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watch_path_keys_ignore_windows_case_and_slash_style() {
+        assert_eq!(
+            watch_path_key(Path::new("C:/Music/Album/Track.MP3")),
+            watch_path_key(Path::new("c:\\music\\album\\track.mp3"))
+        );
+    }
+
+    #[test]
+    fn native_watcher_reports_a_new_file_in_the_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let mut watcher = notify::recommended_watcher(move |result| {
+            let _ = sender.send(result);
+        })
+        .unwrap();
+        watcher
+            .watch(temp.path(), RecursiveMode::Recursive)
+            .unwrap();
+        let audio = temp.path().join("new-track.mp3");
+        make_mp3(&audio);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut found = false;
+        while Instant::now() < deadline {
+            let timeout = deadline.saturating_duration_since(Instant::now());
+            let Ok(Ok(event)) = receiver.recv_timeout(timeout) else {
+                break;
+            };
+            if event.paths.iter().any(|path| path == &audio) {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "watcher should report the created audio file");
+    }
 
     fn make_mp3(path: &Path) {
         let frame_size = 417;
@@ -1699,6 +1942,7 @@ mod tests {
             OutputFormat::Opus,
             DEFAULT_TEMPLATE,
             true,
+            false,
             &mut used,
         )
         .unwrap();
@@ -1708,6 +1952,7 @@ mod tests {
             OutputFormat::Opus,
             DEFAULT_TEMPLATE,
             true,
+            false,
             &mut used,
         )
         .unwrap();
@@ -1745,6 +1990,7 @@ mod tests {
             OutputFormat::Opus,
             "{artist} - {title}",
             true,
+            false,
             &mut HashSet::new(),
         )
         .unwrap();
@@ -1764,6 +2010,7 @@ mod tests {
             OutputFormat::Opus,
             "{original}",
             false,
+            false,
             &mut HashSet::new(),
         )
         .unwrap();
@@ -1771,6 +2018,27 @@ mod tests {
             destination.file_name().unwrap().to_string_lossy(),
             "03 - Mi canción_spotdown.org.opus"
         );
+    }
+
+    #[test]
+    fn sync_only_new_keeps_an_existing_output_destination() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("Track.mp3");
+        let destination = temp.path().join("Track.opus");
+        make_mp3(&source);
+        std::fs::write(&destination, b"existing device copy").unwrap();
+        let planned = conversion_destination(
+            &source,
+            temp.path(),
+            OutputFormat::Opus,
+            "{original}",
+            false,
+            true,
+            &mut HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(planned, destination);
+        assert_eq!(std::fs::read(destination).unwrap(), b"existing device copy");
     }
 
     #[test]

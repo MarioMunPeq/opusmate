@@ -1,7 +1,7 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
@@ -15,11 +15,13 @@ import {
   Check,
   Disc3,
   FileAudio2,
+  FileDown,
   FolderOpen,
   History,
   Image,
   Library,
   Power,
+  Radio,
   Sun,
   Moon,
   Monitor,
@@ -90,6 +92,19 @@ interface LibraryStats {
   converted: number;
 }
 
+interface LibrarySavings {
+  original_bytes: number;
+  converted_bytes: number;
+  saved_bytes: number;
+  reduction_percent: number | null;
+  tracks: number;
+}
+
+interface WatchCandidateEvent {
+  watcherId: string;
+  path: string;
+}
+
 interface PathValidation {
   exists: boolean;
   is_file: boolean;
@@ -150,7 +165,7 @@ interface QueueResult {
     destination: string;
     status: string;
     warnings?: Message[];
-    warning?: string | null;
+    warning?: string | Message | null;
     error?: Message | string | null;
   }[];
   completed: number;
@@ -321,6 +336,11 @@ function App() {
   const [loadingTracks, setLoadingTracks] = useState(false);
   const [tableScrollTop, setTableScrollTop] = useState(0);
   const [stats, setStats] = useState<LibraryStats | null>(null);
+  const [libraryReportFormat, setLibraryReportFormat] = useState("html");
+  const [exportingLibrary, setExportingLibrary] = useState(false);
+  const [librarySavings, setLibrarySavings] = useState<LibrarySavings | null>(null);
+  const [watchEnabled, setWatchEnabled] = useState(false);
+  const [watchStatus, setWatchStatus] = useState("");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
@@ -335,6 +355,7 @@ function App() {
   const [outputFolder, setOutputFolder] = useState(localStorage.getItem(outputStorageKey) ?? "");
   const [sameFolder, setSameFolder] = useState(localStorage.getItem(sameFolderStorageKey) !== "false");
   const [preserveSubfolders, setPreserveSubfolders] = useState(localStorage.getItem(preserveSubfoldersStorageKey) === "true");
+  const [syncOnlyNew, setSyncOnlyNew] = useState(false);
   const [convertFormat, setConvertFormat] = useState("opus");
   const [bitrate, setBitrate] = useState("128");
   const [customBitrate, setCustomBitrate] = useState(160);
@@ -348,6 +369,8 @@ function App() {
   const customTemplate = useRef(savedFilenameTemplate.current && savedFilenameTemplate.current !== "{original}" ? savedFilenameTemplate.current : "{artist} - {title}");
   const outputPreviewRequest = useRef(0);
   const [activeJob, setActiveJob] = useState("");
+  const activeJobRef = useRef(activeJob);
+  activeJobRef.current = activeJob;
   const [shutdownSeconds, setShutdownSeconds] = useState<number | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
   const [portable, setPortable] = useState(false);
@@ -356,6 +379,7 @@ function App() {
   const [updateDownloading, setUpdateDownloading] = useState(false);
   const [updateProgress, setUpdateProgress] = useState(0);
   const [database, setDatabase] = useState("");
+  const [cacheDirectory, setCacheDirectory] = useState("");
   const [libraryReady, setLibraryReady] = useState(false);
   const [resultPath, setResultPath] = useState("");
   const [conversionReport, setConversionReport] = useState<ConversionReport | null>(null);
@@ -368,6 +392,8 @@ function App() {
   const noticeTimer = useRef<number | undefined>(undefined);
   const tracksRequestBusy = useRef(false);
   const tracksRequestId = useRef(0);
+  const watchProcessed = useRef(new Set<string>());
+  const watchPolling = useRef(false);
   const commandInput = useRef<HTMLInputElement>(null);
   const libraryScroll = useRef<HTMLDivElement>(null);
   const pageScroll = useRef<HTMLDivElement>(null);
@@ -709,6 +735,7 @@ function App() {
         outputDirectory: outputFolder,
         sameFolder,
         preserveSubfolders,
+        syncOnlyNew,
         format: convertFormat,
         filenameTemplate: convertTemplate,
         cleanTags: convertCleanTags,
@@ -724,7 +751,7 @@ function App() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [convertCleanTags, convertFormat, convertTemplate, outputFolder, previewSourcePath, preserveSubfolders, sameFolder, selection.paths, selection.selected_directories]);
+  }, [convertCleanTags, convertFormat, convertTemplate, outputFolder, previewSourcePath, preserveSubfolders, sameFolder, selection.paths, selection.selected_directories, syncOnlyNew]);
 
   useEffect(() => {
     localStorage.setItem(filenameTemplateStorageKey, convertTemplate);
@@ -741,12 +768,20 @@ function App() {
         // de pistas y el escaneo de inicio no compiten con la apertura inicial.
         try {
           const nextStats = await invoke<LibraryStats>("get_library_stats", { database: paths.database });
-          if (active) setStats(nextStats);
+          const nextSavings = await invoke<LibrarySavings>("get_library_savings", { database: paths.database });
+          if (active) {
+            setStats(nextStats);
+            setLibrarySavings(nextSavings);
+          }
         } catch {
-          if (active) setStats(null);
+          if (active) {
+            setStats(null);
+            setLibrarySavings(null);
+          }
         }
         if (active) {
           setDatabase(paths.database);
+          setCacheDirectory(paths.cacheDir);
           setPortable(paths.portable);
         }
       })
@@ -781,15 +816,136 @@ function App() {
       }
       try {
         const nextStats = await invoke<LibraryStats>("get_library_stats", { database });
+        const nextSavings = await invoke<LibrarySavings>("get_library_savings", { database });
         setStats(nextStats);
+        setLibrarySavings(nextSavings);
       } catch {
         setStats(null);
+        setLibrarySavings(null);
       } finally {
         setLibraryReady(true);
         setBusy(false);
       }
     })();
   }, [database]);
+
+  useEffect(() => {
+    if (!watchEnabled) {
+      setWatchStatus("");
+      return;
+    }
+    const root = folder.trim();
+    if (!root || !isTauri()) {
+      setWatchEnabled(false);
+      announce("error", t("notice.watchFolderRequired"));
+      return;
+    }
+    if (!sameFolder && !outputFolder.trim()) {
+      setWatchEnabled(false);
+      announce("error", t("notice.outputRequired"));
+      return;
+    }
+    watchProcessed.current.clear();
+    let active = true;
+    let unlistenCandidate: (() => void) | undefined;
+    let unlistenError: (() => void) | undefined;
+    let queue: string[] = [];
+    let running = false;
+    let waitingForAppJob = false;
+    const watcherId = crypto.randomUUID();
+    const processQueue = async () => {
+      if (!active || running || queue.length === 0) return;
+      if (activeJobRef.current) {
+        window.setTimeout(() => void processQueue(), 1000);
+        return;
+      }
+      running = true;
+      watchPolling.current = true;
+      try {
+        while (active && queue.length > 0) {
+          if (activeJobRef.current) {
+            waitingForAppJob = true;
+            window.setTimeout(() => { waitingForAppJob = false; void processQueue(); }, 1000);
+            return;
+          }
+          const source = queue.shift()!;
+          setWatchStatus(t("watch.converting", { count: 1 }, 1));
+          const result = await invoke<QueueResult>("convert_queue", {
+            jobId: crypto.randomUUID(),
+            options: {
+              sources: [source],
+              sourceDirectories: [root],
+              outputDirectory: outputFolder,
+              sameFolder,
+              preserveSubfolders,
+              syncOnlyNew,
+              format: convertFormat,
+              quality: bitrate === "custom" ? String(customBitrate) : bitrate,
+              targetLufs: convertLufs,
+              ffmpeg: appSettings?.ffmpeg_path ?? null,
+              normalize: convertNormalize,
+              cleanTags: convertCleanTags,
+              copyCovers: convertCovers,
+              filenameTemplate: convertTemplate.trim(),
+            },
+          });
+          if (!active) return;
+          result.items.forEach((item) => watchProcessed.current.add(item.destination.toLocaleLowerCase()));
+          setWatchStatus(t("watch.completed", { count: result.converted ?? 0 }, result.converted ?? 0));
+          setUndoAvailable((available) => available || result.items.some((item) => item.status === "converted"));
+        }
+      } catch (error) {
+        if (active) setWatchStatus(t("watch.error", { detail: errorText(error) }));
+      } finally {
+        watchPolling.current = false;
+        running = false;
+        if (active && queue.length > 0 && !waitingForAppJob) void processQueue();
+      }
+    };
+    void Promise.all([
+      listen<WatchCandidateEvent>("watch-candidate", (event) => {
+        if (!active || event.payload.watcherId !== watcherId) return;
+        const key = event.payload.path.toLocaleLowerCase();
+        if (watchProcessed.current.has(key)) return;
+        watchProcessed.current.add(key);
+        queue.push(event.payload.path);
+        void processQueue();
+      }),
+      listen<{ watcherId: string; detail: string }>("watch-error", (event) => {
+        if (active && event.payload.watcherId === watcherId) setWatchStatus(t("watch.error", { detail: event.payload.detail }));
+      }),
+    ]).then(async ([candidate, failure]) => {
+      if (!active) {
+        candidate();
+        failure();
+        return;
+      }
+      unlistenCandidate = candidate;
+      unlistenError = failure;
+      try {
+        await invoke("start_watch_folder", { watcherId, folder: root });
+        if (active) setWatchStatus(t("watch.ready"));
+        else void invoke("stop_watch_folder", { watcherId }).catch(() => {});
+      } catch (error) {
+        if (active) {
+          setWatchStatus(t("watch.error", { detail: errorText(error) }));
+          setWatchEnabled(false);
+        }
+      }
+    }).catch((error: unknown) => {
+      if (active) {
+        setWatchStatus(t("watch.error", { detail: errorText(error) }));
+        setWatchEnabled(false);
+      }
+    });
+    return () => {
+      active = false;
+      unlistenCandidate?.();
+      unlistenError?.();
+      void invoke("stop_watch_folder", { watcherId }).catch(() => {});
+      watchProcessed.current.clear();
+    };
+  }, [appSettings?.ffmpeg_path, bitrate, convertCleanTags, convertCovers, convertFormat, convertLufs, convertNormalize, convertTemplate, customBitrate, errorText, folder, outputFolder, preserveSubfolders, sameFolder, t, watchEnabled]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -1124,7 +1280,9 @@ function App() {
       });
       rememberFolder(folder.trim());
       const nextStats = await invoke<LibraryStats>("get_library_stats", { database });
+      const nextSavings = await invoke<LibrarySavings>("get_library_savings", { database });
       setStats(nextStats);
+      setLibrarySavings(nextSavings);
       setSearch("");
       resetLibraryScroll();
     } catch (error) {
@@ -1138,7 +1296,37 @@ function App() {
     }
   }
 
+  async function exportLibraryReport() {
+    if (!database) {
+      announce("info", t("notice.dataPreparing"));
+      return;
+    }
+    setExportingLibrary(true);
+    try {
+      const extension = libraryReportFormat;
+      const output = await save({
+        title: t("library.exportReport"),
+        filters: [{ name: t("library.reportName"), extensions: [extension] }],
+      });
+      if (!output) return;
+      const report = await invoke<{ path: string; records: number }>("export_library_report_command", {
+        database,
+        output,
+        format: libraryReportFormat,
+      });
+      announce("success", t("notice.libraryReportDone", { count: report.records }, report.records));
+    } catch (error) {
+      announce("error", t("notice.libraryReportError", { detail: errorText(error) }));
+    } finally {
+      setExportingLibrary(false);
+    }
+  }
+
   async function convert() {
+    if (watchPolling.current) {
+      announce("info", t("watch.busy"));
+      return;
+    }
     const sources = selection.paths.length > 0
       ? selection.paths
       : convertSource.trim() ? [convertSource.trim()] : [];
@@ -1180,6 +1368,7 @@ function App() {
           outputDirectory: outputFolder,
           sameFolder,
           preserveSubfolders,
+          syncOnlyNew,
           format: convertFormat,
           quality: bitrate === "custom" ? String(customBitrate) : bitrate,
           targetLufs: convertLufs,
@@ -1190,6 +1379,7 @@ function App() {
           filenameTemplate: convertTemplate.trim(),
         },
       });
+      result.items.forEach((item) => watchProcessed.current.add(item.destination.toLocaleLowerCase()));
       const firstOutput = result.items.find((item) => item.status === "converted")?.destination;
       if (firstOutput) setResultPath(firstOutput);
       if (result.items.some((item) => item.status === "converted")) setUndoAvailable(true);
@@ -1201,7 +1391,7 @@ function App() {
           : warnings.length > 0
             ? warnings.join(" · ")
             : item.warning
-              ? item.warning
+              ? isMessage(item.warning) ? translateMessage(item.warning) : item.warning
               : item.status === "skipped"
                 ? t("convert.skippedNoDetail")
                 : t("convert.noDetail");
@@ -1515,6 +1705,13 @@ function App() {
                   </button>
                 </div>
 
+                <div className="library-report-actions">
+                  <label>{t("library.reportFormat")}<AccessibleSelect value={libraryReportFormat} onChange={setLibraryReportFormat} ariaLabel={t("library.reportFormat")} options={["html", "json", "csv"].map((format) => ({ value: format, label: format.toUpperCase() }))} /></label>
+                  <button className="button-secondary" type="button" onClick={() => void exportLibraryReport()} disabled={exportingLibrary || !stats || !isTauri()} aria-busy={exportingLibrary}>
+                    {exportingLibrary ? <span className="button-spinner" aria-hidden="true" /> : <FileDown size={16} />}{t("library.exportReport")}
+                  </button>
+                </div>
+
                 <div className="stats-grid">
                   <StatCard
                     label={t("stat.tracks")}
@@ -1534,6 +1731,10 @@ function App() {
                   <StatCard
                     label={t("stat.size")}
                     value={stats && stats.total > 0 ? formatBytes(stats.total_bytes) : "—"}
+                  />
+                  <StatCard
+                    label={t("stat.saved")}
+                    value={librarySavings && librarySavings.tracks > 0 ? formatBytes(Math.max(0, librarySavings.saved_bytes)) : "—"}
                   />
                 </div>
 
@@ -1684,6 +1885,7 @@ function App() {
                       sameFolder,
                       outputFolder,
                       preserveSubfolders,
+                      syncOnlyNew,
                     }}
                     onApply={(profile) => {
                       setConvertFormat(profile.format);
@@ -1698,6 +1900,7 @@ function App() {
                       setSameFolder(profile.sameFolder);
                       setOutputFolder(profile.outputFolder);
                       setPreserveSubfolders(profile.preserveSubfolders);
+                      setSyncOnlyNew(profile.syncOnlyNew);
                       localStorage.setItem(sameFolderStorageKey, String(profile.sameFolder));
                       localStorage.setItem(outputStorageKey, profile.outputFolder);
                       localStorage.setItem(preserveSubfoldersStorageKey, String(profile.preserveSubfolders));
@@ -1731,6 +1934,7 @@ function App() {
                     setPreserveSubfolders(event.target.checked);
                     localStorage.setItem(preserveSubfoldersStorageKey, String(event.target.checked));
                   }} />{t("convert.preserveSubfolders")}</label><p>{t("convert.preserveSubfoldersHint")}</p></div>}
+                  <div className="output-structure-option"><label className="field-check"><input type="checkbox" checked={syncOnlyNew} onChange={(event) => setSyncOnlyNew(event.target.checked)} />{t("convert.syncOnlyNew")}</label><p>{t("convert.syncOnlyNewHint")}</p></div>
                   {(convertSources.length > 0 || (!sameFolder && Boolean(outputFolder.trim()))) && <p className="output-preview" title={outputPreview}><span>{t("convert.finalPath")}</span><code>{outputPreview}</code></p>}
                   <label className="filename-control">{t("convert.nameMode")}<AccessibleSelect value={convertTemplate === "{original}" ? "original" : "template"} onChange={(value) => {
                     if (value === "original") {
@@ -1752,6 +1956,16 @@ function App() {
                       : t("convert.opusHintMany", { count: opusSourceCount }, opusSourceCount)}
                   </p>
                 )}
+                <section className={`watch-panel${watchEnabled ? " is-active" : ""}`} aria-label={t("watch.title")}>
+                  <div className="watch-panel-copy">
+                    <strong><Radio size={15} aria-hidden="true" />{t("watch.title")}</strong>
+                    <span>{folder.trim() || t("watch.noFolder")}</span>
+                    {watchStatus && <small role="status">{watchStatus}</small>}
+                  </div>
+                  <button className={watchEnabled ? "button-secondary" : "button-primary"} type="button" aria-pressed={watchEnabled} disabled={!folder.trim() || !isTauri()} onClick={() => setWatchEnabled((enabled) => !enabled)}>
+                    {watchEnabled ? t("watch.stop") : t("watch.start")}
+                  </button>
+                </section>
                 {conversionReport && (
                   <div className={`conversion-report ${conversionReport.failed > 0 ? "has-errors" : conversionReport.converted > 0 ? "" : "is-info"}`} role="status">
                     <div className="conversion-result-hero">
@@ -1826,6 +2040,7 @@ function App() {
               <Suspense fallback={null}><FeatureWorkbench
                 section={section}
                 paths={selection.paths}
+                cacheDirectory={cacheDirectory}
                 settings={appSettings}
                 inspectorTarget={inspectorTarget}
                 paletteRef={workbenchPalette}

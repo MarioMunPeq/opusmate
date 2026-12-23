@@ -79,11 +79,28 @@ fn to_html<T: Serialize>(rows: &[T]) -> Result<String> {
         .iter()
         .filter_map(|row| row.get("after")?.as_str()?.parse::<u64>().ok())
         .sum::<u64>();
+    let library_summary = rows
+        .iter()
+        .find(|row| row.get("record_type").and_then(serde_json::Value::as_str) == Some("summary"));
+    let record_count = library_summary
+        .and_then(|row| row.get("track_count"))
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(rows.len() as u64);
+    let saved_bytes = library_summary
+        .and_then(|row| row.get("saved_bytes"))
+        .and_then(serde_json::Value::as_i64);
     let mut output = String::from(
         "<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Informe de OpusMate</title><style>body{margin:0;padding:32px;background:#f4f1ec;color:#26211e;font:14px/1.5 system-ui,sans-serif}main{max-width:1200px;margin:auto}h1{font-size:28px}p{color:#625a52}.table-wrap{overflow:auto;background:white;border:1px solid #ddd6cf;border-radius:12px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #eee;vertical-align:top}th{position:sticky;top:0;background:#f8f5f0;color:#625a52}td{overflow-wrap:anywhere}code{font:12px ui-monospace,monospace}</style></head><body><main><h1>Informe de OpusMate</h1><p>",
     );
-    output.push_str(&format!("{} archivos", rows.len()));
-    if total_bytes > 0 {
+    if library_summary.is_some() {
+        output.push_str(&format!("{record_count} pistas"));
+        if let Some(saved) = saved_bytes {
+            output.push_str(&format!(" · {} bytes netos ahorrados", saved.max(0)));
+        }
+    } else {
+        output.push_str(&format!("{} archivos", rows.len()));
+    }
+    if library_summary.is_none() && total_bytes > 0 {
         output.push_str(&format!(" · {} bytes registrados", total_bytes));
     }
     output.push_str("</p><div class=\"table-wrap\"><table><thead><tr>");

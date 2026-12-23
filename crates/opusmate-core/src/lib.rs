@@ -12,6 +12,7 @@ pub mod duplicates;
 pub mod error;
 pub mod formats;
 pub mod library;
+pub mod lyrics;
 pub mod message;
 pub mod metadata;
 pub mod metatags;

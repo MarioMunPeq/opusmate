@@ -55,6 +55,7 @@ export interface WorkbenchPalette {
 interface FeatureWorkbenchProps {
   section: SectionName;
   paths: string[];
+  cacheDirectory?: string;
   settings?: AppSettings | null;
   inspectorTarget?: HTMLDivElement | null;
   paletteRef?: MutableRefObject<WorkbenchPalette | null>;
@@ -81,6 +82,7 @@ const operations: Record<SectionName, { id: string; labelKey: string }[]> = {
     { id: "metadata-prune", labelKey: "tools.prune" },
     { id: "metadata-rename", labelKey: "tools.rename" },
     { id: "metadata-edit", labelKey: "tools.edit" },
+    { id: "lyrics-search", labelKey: "tools.lyrics" },
   ],
   covers: [
     { id: "covers-missing", labelKey: "tools.coversMissing" },
@@ -177,7 +179,7 @@ function persistToolOptions(stored: Record<string, Options>) {
 }
 
 const rowHeight = 62;
-export function FeatureWorkbench({ section, paths, settings, inspectorTarget, paletteRef, onUndoAvailabilityChange, onNotice }: FeatureWorkbenchProps) {
+export function FeatureWorkbench({ section, paths, cacheDirectory, settings, inspectorTarget, paletteRef, onUndoAvailabilityChange, onNotice }: FeatureWorkbenchProps) {
   const { t, translateMessage } = useI18n();
   const [operation, setOperation] = useState(operations[section][0].id);
   const [storedOptions, setStoredOptions] = useState<Record<string, Options>>(loadStoredToolOptions);
@@ -340,6 +342,7 @@ export function FeatureWorkbench({ section, paths, settings, inspectorTarget, pa
 
   function optionsForOperation(): Options {
     const current = { ...options };
+    if (operation === "lyrics-search" && cacheDirectory) current.cacheDirectory = cacheDirectory;
     if (operation === "compare" && paths.length >= 2) {
       current.original = current.original || paths[0];
       current.converted = current.converted || paths[1];
@@ -387,6 +390,7 @@ export function FeatureWorkbench({ section, paths, settings, inspectorTarget, pa
         <AccessibleSelect value={operation} ariaLabel={t("workbench.tool")} onChange={(value) => { setOperation(value); setAnalysis(null); setUndoAvailable(false); }} options={operations[section].map((item) => ({ value: item.id, label: t(item.labelKey) }))} />
       </label>}
       {section === "normalize" && <p className="r128-hint">{t("normalize.hint")}</p>}
+      {operation === "lyrics-search" && <p className="lyrics-privacy-note">{t("lyrics.privacy")}</p>}
       {renderOptions(operation, options, setOption, pickPath, pickOutput, paths, t)}
       <button className="button-primary" onClick={() => void analyze()} disabled={busy} aria-busy={busy}>
         {busy ? <span className="button-spinner" aria-hidden="true" /> : <WandSparkles size={16} />} {busy ? t("workbench.analyzing") : t("workbench.analyze")}
@@ -705,12 +709,19 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
   const convertedRef = useRef<HTMLAudioElement>(null);
   const timeRef = useRef(0);
   const [playing, setPlaying] = useState<"original" | "converted" | null>(null);
+  const [levelMatch, setLevelMatch] = useState(true);
   const [playError, setPlayError] = useState("");
   const [visuals, setVisuals] = useState<{ original?: AudioVisuals; converted?: AudioVisuals }>({});
   const originalPath = String(detail.original ?? "");
   const convertedPath = String(detail.converted ?? "");
   const originalUrl = isTauri() ? convertFileSrc(originalPath) : "";
   const convertedUrl = isTauri() ? convertFileSrc(convertedPath) : "";
+
+  useEffect(() => {
+    const delta = Number(detail.loudness_delta_lufs) || 0;
+    if (originalRef.current) originalRef.current.volume = levelMatch && delta < 0 ? 10 ** (Math.max(-24, delta) / 20) : 1;
+    if (convertedRef.current) convertedRef.current.volume = levelMatch && delta > 0 ? 10 ** (-Math.min(24, delta) / 20) : 1;
+  }, [detail.loudness_delta_lufs, levelMatch]);
 
   useEffect(() => {
     if (!isTauri() || !originalPath || !convertedPath) return;
@@ -740,6 +751,11 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
     const active = source === "original" ? originalRef.current : convertedRef.current;
     const inactive = source === "original" ? convertedRef.current : originalRef.current;
     if (!active) return;
+    const delta = Number(detail.loudness_delta_lufs) || 0;
+    const originalGain = levelMatch && delta < 0 ? 10 ** (Math.max(-24, delta) / 20) : 1;
+    const convertedGain = levelMatch && delta > 0 ? 10 ** (-Math.min(24, delta) / 20) : 1;
+    if (originalRef.current) originalRef.current.volume = originalGain;
+    if (convertedRef.current) convertedRef.current.volume = convertedGain;
     inactive?.pause();
     active.currentTime = timeRef.current;
     setPlayError("");
@@ -798,6 +814,7 @@ function ComparisonSummary({ detail }: { detail: Record<string, unknown> }) {
           <span>{t("compare.listen")}</span>
           <button className={`button-secondary ${playing === "original" ? "ab-active" : ""}`} onClick={() => void play("original")} disabled={!isTauri()}>{t("compare.graphOriginal")}</button>
           <button className={`button-secondary ${playing === "converted" ? "ab-active" : ""}`} onClick={() => void play("converted")} disabled={!isTauri()}>{t("compare.graphOpus")}</button>
+          <button className={`button-secondary ${levelMatch ? "ab-active" : ""}`} onClick={() => setLevelMatch((enabled) => !enabled)} aria-pressed={levelMatch} disabled={detail.loudness_delta_lufs == null}>{t("compare.matchLevels")}</button>
           <button className="icon-button" onClick={pause} disabled={!playing}>{t("compare.pause")}</button>
         </div>
         <audio ref={originalRef} src={originalUrl} preload="metadata" onTimeUpdate={(event) => { timeRef.current = event.currentTarget.currentTime; }} onEnded={() => setPlaying(null)} />

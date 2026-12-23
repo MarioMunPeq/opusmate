@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use opusmate_core::audio_analysis::{analyze_audio, compare_audio_files, detect_fake_lossless};
+use opusmate_core::audio_analysis::{
+    analyze_audio, compare_audio_files, detect_fake_lossless, probe_audio_info,
+};
 use opusmate_core::backup::{Backup, create_backup_with_progress, restore_backup};
 use opusmate_core::bitrate::{BitrateChoice, resolve_bitrate};
 use opusmate_core::compare::Comparison;
@@ -13,6 +15,7 @@ use opusmate_core::covers::{
 use opusmate_core::cue::{CueSplitOptions, load_cue, split_cue};
 use opusmate_core::duplicates::{DuplicateMode, find_duplicates_with_progress, move_duplicate};
 use opusmate_core::formats::{AudioFormat, OutputFormat};
+use opusmate_core::lyrics::find_lyrics;
 use opusmate_core::message::Message;
 use opusmate_core::metadata::{
     TextRules, find_incomplete_with_progress, normalize_tags_with_progress, parse_filename,
@@ -124,6 +127,7 @@ pub fn analyze_with_progress(
         "metadata-autofill" => analyze_metadata_autofill(paths, options, progress),
         "metadata-rename" => analyze_metadata_rename(paths, options, progress),
         "metadata-edit" => analyze_metadata_edit(paths, options, progress),
+        "lyrics-search" => analyze_lyrics(paths, options, progress),
         "duplicates" => analyze_duplicates(paths, options, progress),
         "covers-missing" => analyze_missing_covers(paths, progress),
         "covers-remove" | "covers-extract" | "covers-fetch" | "covers-embed" => {
@@ -226,7 +230,7 @@ fn apply_inner(
 ) -> Result<Value> {
     match operation {
         "watermarks" | "metadata-normalize" | "metadata-prune" | "metadata-autofill"
-        | "metadata-edit" => apply_tag_changes(changes, undo, progress),
+        | "metadata-edit" | "lyrics-search" => apply_tag_changes(changes, undo, progress),
         "metadata-rename" => apply_renames(changes, undo, progress),
         "duplicates" => apply_duplicates(changes, options, undo, progress),
         "covers-remove" => apply_remove_covers(changes, progress),
@@ -682,6 +686,7 @@ fn operation_needs_backup(operation: &str) -> bool {
             | "metadata-prune"
             | "metadata-autofill"
             | "metadata-edit"
+            | "lyrics-search"
             | "metadata-rename"
             | "duplicates"
             | "covers-remove"
@@ -1180,6 +1185,88 @@ fn analyze_metadata_edit(
         rows,
         detail: Value::Null,
     })
+}
+
+fn analyze_lyrics(
+    paths: &[PathBuf],
+    options: &Value,
+    progress: &dyn opusmate_core::progress::ProgressSink,
+) -> Result<ToolAnalysis> {
+    progress.stage("progress.searchingLyrics");
+    let cache_dir = option_path(options, "cacheDirectory")
+        .unwrap_or_else(|| std::env::temp_dir().join("opusmate").join("cache"));
+    let mut rows = Vec::new();
+    for (index, path) in paths.iter().enumerate() {
+        ensure_not_cancelled(progress)?;
+        progress.update(index, paths.len(), path);
+        let tags = read_tags(path)?;
+        let title = first_value(&tags, "title");
+        let artist = first_value(&tags, "artist");
+        if title.is_empty() || artist.is_empty() {
+            continue;
+        }
+        let duration = probe_audio_info(path)
+            .ok()
+            .and_then(|probe| probe.duration_seconds);
+        let Some(found) = find_lyrics(
+            title,
+            artist,
+            Some(first_value(&tags, "album")),
+            duration,
+            &cache_dir,
+        )?
+        else {
+            continue;
+        };
+        if found.instrumental {
+            continue;
+        }
+        let after = found
+            .plain_lyrics
+            .filter(|text| !text.trim().is_empty())
+            .or_else(|| found.synced_lyrics.map(strip_lyric_timestamps))
+            .unwrap_or_default();
+        if after.trim().is_empty() || after == first_value(&tags, "lyrics") {
+            continue;
+        }
+        rows.push(change(
+            &format!("{index}-lyrics"),
+            path,
+            "lyrics",
+            first_value(&tags, "lyrics"),
+            &after,
+            Message::new("detail.lyrics.found")
+                .with("artist", &found.artist_name)
+                .with("title", &found.track_name)
+                .es("Letra encontrada para revisar e incrustar"),
+            true,
+        ));
+    }
+    let summary = Message::new("analysis.lyrics")
+        .with("count", rows.len())
+        .counted(rows.len() as u64)
+        .es(format!(
+            "Se encontraron letras para {} archivo(s); revisa la vista previa antes de incrustarlas.",
+            rows.len()
+        ));
+    Ok(ToolAnalysis {
+        operation: "lyrics-search".to_owned(),
+        summary,
+        rows,
+        detail: json!({ "provider": "LRCLIB" }),
+    })
+}
+
+fn strip_lyric_timestamps(synced: String) -> String {
+    synced
+        .lines()
+        .map(|line| {
+            line.split_once(']')
+                .filter(|(timestamp, _)| timestamp.starts_with('['))
+                .map_or(line, |(_, text)| text)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn analyze_duplicates(

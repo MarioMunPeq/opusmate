@@ -9,6 +9,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 opusmate-core = { path = "../../../crates/opusmate-core" }
+notify = "=8.2.2"
 serde = { workspace = true }
 serde_json.workspace = true
 tauri = { version = "2", features = ["protocol-asset"] }

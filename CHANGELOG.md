@@ -3,10 +3,16 @@
 ## 0.9.9 (en preparación)
 
 - Añadidos informes HTML autónomos con escape de contenido, además de JSON y CSV.
+- Añadida a Biblioteca la estadística de espacio ahorrado en conversiones registradas.
+- Añadido modo vigilancia recursivo con eventos nativos de Windows y espera de estabilidad antes de convertir.
+- Añadida igualación de volumen LUFS al reproductor A/B sincronizado.
+- Añadida búsqueda de letras en LRCLIB desde Metadatos, con caché local, vista previa y confirmación explícita antes de incrustarlas.
+- Los perfiles de conversión guardan también la opción de sincronizar solo archivos nuevos en el destino elegido.
+- Biblioteca permite exportar sus pistas y resumen de ahorro en HTML, JSON o CSV.
 - Añadido historial persistente de operaciones reversibles, con línea de tiempo y deshacer desde la app.
 - CI ejecuta el workspace en Windows, de acuerdo con el alcance del producto.
 - Separados bajo demanda varios paneles para reducir el JavaScript inicial en torno a un 9 %.
-- La mega versión sigue en preparación; vigilancia, sincronización de dispositivos, huella acústica, letras y revisión de paquetes continúan pendientes.
+- La mega versión sigue en preparación; huella acústica, FFmpeg recortado, E2E/benchmarks, manifiestos de paquetes y pruebas manuales de la app instalada continúan pendientes.
 - La v1.0 queda reservada para corrección de errores, revisión de paquetes/licencias y validación de instalación y actualización.
 
 ## 0.9.6
