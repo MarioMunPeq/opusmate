@@ -109,7 +109,7 @@ too long.
 | **CLI** | Every flow above from the terminal, with `--dry-run`, JSON/CSV reports and persistent configuration. |
 | **Language** | Spanish and English interface, switched instantly from Settings; dates, sizes, numbers and plurals adapt to the language. |
 | **Appearance** | Analog Studio redesign with Dark, Light or System theme, a left navigation rail, stage and inspector, transport bar and locally bundled fonts. Respects the operating system's reduced-motion preference. |
-| **Theme and comfort** | `Ctrl+K` command palette, `Ctrl+,`, `Ctrl+O` and `Ctrl+1–8` shortcuts, per-tool settings remembered across sessions, system notification when tasks over 10 s finish, optional shutdown-on-finish (cancellable) and a “Convert with OpusMate” Windows Explorer context menu. |
+| **Theme and comfort** | `Ctrl+K` command palette, `Ctrl+,`, `Ctrl+O` and `Ctrl+1–9` shortcuts, per-tool settings remembered across sessions, system notification when tasks over 10 s finish, optional shutdown-on-finish (cancellable) and a “Convert with OpusMate” Windows Explorer context menu. |
 
 ## Download and installation
 

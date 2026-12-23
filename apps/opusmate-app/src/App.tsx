@@ -8,6 +8,7 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { createPortal } from "react-dom";
 import {
   AudioLines,
+  AudioWaveform,
   ChartNoAxesCombined,
   AlignJustify,
   ChevronDown,
@@ -42,6 +43,7 @@ import { applyTheme, systemThemeMedia } from "./theme";
 
 type Section =
   | "convert"
+  | "normalize"
   | "compare"
   | "library"
   | "watermarks"
@@ -151,6 +153,7 @@ interface QueueResult {
 
 const sections: { id: Section; labelKey: string; icon: typeof AudioLines }[] = [
   { id: "convert", labelKey: "nav.convert", icon: AudioLines },
+  { id: "normalize", labelKey: "nav.normalize", icon: AudioWaveform },
   { id: "compare", labelKey: "nav.compare", icon: ChartNoAxesCombined },
   { id: "library", labelKey: "nav.library", icon: Library },
   { id: "watermarks", labelKey: "nav.watermarks", icon: Shield },
@@ -164,7 +167,7 @@ const sectionLabels = Object.fromEntries(sections.map(({ id, labelKey }) => [id,
   Section,
   string
 >;
-const workSections = sections.filter(({ id }) => ["convert", "compare", "library"].includes(id));
+const workSections = sections.filter(({ id }) => ["convert", "normalize", "compare", "library"].includes(id));
 const toolSections = sections.filter(({ id }) => ["watermarks", "metadata", "covers", "duplicates"].includes(id));
 
 interface AppPaths {
@@ -778,7 +781,7 @@ function App() {
       } else if ((event.ctrlKey || event.metaKey) && event.key === ",") {
         event.preventDefault();
         setSection("settings");
-      } else if ((event.ctrlKey || event.metaKey) && /^[1-8]$/.test(event.key)) {
+      } else if ((event.ctrlKey || event.metaKey) && /^[1-9]$/.test(event.key)) {
         event.preventDefault();
         setSection(sections[Number(event.key) - 1].id);
       }
@@ -1767,7 +1770,7 @@ function App() {
         </div>
       </section>
 
-      <TaskBar onPrimary={() => void convert()} canConvert={convertSources.length > 0 && !activeJob} queueCount={convertSources.length} queueBytes={selection.total_bytes} docked={inspectorOpen && section !== "settings" && window.innerWidth >= 1280} resultVisible={section === "convert" && Boolean(conversionReport || resultPath)} failureCount={conversionReport?.failed ?? 0} onViewResults={() => { setSection("convert"); pageScroll.current?.scrollTo({ top: 0 }); }} outputPath={conversionReport?.resultFolder || resultPath} canUndo={undoAvailable} onOpenOutput={() => { const path = conversionReport?.resultFolder || resultPath; if (path) void invoke("show_in_explorer", { path }).catch((error: unknown) => announce("error", errorText(error))); }} onUndo={() => void undoLastOperation()} />
+      {section !== "normalize" && <TaskBar onPrimary={() => void convert()} canConvert={convertSources.length > 0 && !activeJob} queueCount={convertSources.length} queueBytes={selection.total_bytes} docked={inspectorOpen && section !== "settings" && window.innerWidth >= 1280} resultVisible={section === "convert" && Boolean(conversionReport || resultPath)} failureCount={conversionReport?.failed ?? 0} onViewResults={() => { setSection("convert"); pageScroll.current?.scrollTo({ top: 0 }); }} outputPath={conversionReport?.resultFolder || resultPath} canUndo={undoAvailable} onOpenOutput={() => { const path = conversionReport?.resultFolder || resultPath; if (path) void invoke("show_in_explorer", { path }).catch((error: unknown) => announce("error", errorText(error))); }} onUndo={() => void undoLastOperation()} />}
 
       {shutdownSeconds !== null && (
         <div className="shutdown-banner" role="status">
@@ -1842,7 +1845,7 @@ function App() {
               </ol>
               <p>
                 {t("guide.shortcutsPrefix")} <kbd>Ctrl K</kbd> {t("guide.shortcutsPalette")}{" "}
-                <kbd>Ctrl 1–8</kbd> {t("guide.shortcutsSections")}{" "}
+                <kbd>Ctrl 1–9</kbd> {t("guide.shortcutsSections")}{" "}
                 <kbd>Ctrl ,</kbd> {t("guide.shortcutsSettings")}{" "}
                 <kbd>Ctrl O</kbd> {t("guide.shortcutsFiles")}
               </p>

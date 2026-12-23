@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.4
+
+- Añadida la sección independiente **Normalizar**, con ajuste R128 por LUFS y techo de pico verdadero para archivos Opus, sin recodificación.
+- Reducida la altura de los interruptores de Ajustes y destacada la opción de normalización.
+- Actualizados los atajos de sección para incluir Normalizar.
 ## 0.9.3
 
 - Simplificado el avance de las tareas para dejar una sola barra principal y

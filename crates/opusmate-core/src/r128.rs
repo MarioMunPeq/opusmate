@@ -32,6 +32,31 @@ pub fn gain_for_target_lufs(measured_lufs: f64, target_lufs: f64) -> Result<f64>
     Ok(target_lufs - measured_lufs)
 }
 
+/// Keeps the requested integrated loudness when possible, while capping gain
+/// so the measured true peak stays below the selected ceiling.
+pub fn gain_for_target_lufs_with_peak(
+    measured_lufs: f64,
+    measured_true_peak_dbfs: Option<f64>,
+    target_lufs: f64,
+    true_peak_ceiling_dbfs: f64,
+) -> Result<f64> {
+    let loudness_gain = gain_for_target_lufs(measured_lufs, target_lufs)?;
+    if !true_peak_ceiling_dbfs.is_finite() || !(-6.0..=0.0).contains(&true_peak_ceiling_dbfs) {
+        return Err(CoreError::InvalidInput(
+            "El techo de pico verdadero debe estar entre -6 y 0 dBTP.".to_owned(),
+        ));
+    }
+    let Some(measured_true_peak_dbfs) = measured_true_peak_dbfs else {
+        return Ok(loudness_gain);
+    };
+    if !measured_true_peak_dbfs.is_finite() {
+        return Err(CoreError::InvalidInput(
+            "El pico verdadero debe ser un número finito.".to_owned(),
+        ));
+    }
+    Ok(loudness_gain.min(true_peak_ceiling_dbfs - measured_true_peak_dbfs))
+}
+
 pub fn apply_opus_gain(path: &Path, gain_db: f64, dry_run: bool) -> Result<OpusGainResult> {
     if !gain_db.is_finite() {
         return Err(CoreError::InvalidInput(
@@ -295,5 +320,18 @@ mod tests {
     fn computes_gain_to_reach_configured_lufs_target() {
         assert_eq!(gain_for_target_lufs(-20.0, -18.0).unwrap(), 2.0);
         assert!(gain_for_target_lufs(-90.0, -18.0).is_err());
+    }
+
+    #[test]
+    fn limits_loudness_gain_to_the_true_peak_ceiling() {
+        assert_eq!(
+            gain_for_target_lufs_with_peak(-20.0, Some(-2.0), -16.0, -1.0).unwrap(),
+            1.0
+        );
+        assert_eq!(
+            gain_for_target_lufs_with_peak(-20.0, Some(-4.0), -16.0, -1.0).unwrap(),
+            3.0
+        );
+        assert!(gain_for_target_lufs_with_peak(-20.0, Some(-2.0), -16.0, 1.0).is_err());
     }
 }

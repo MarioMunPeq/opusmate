@@ -240,7 +240,15 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
         </label>
       </div>
       <div className="settings-toggles">
-        <CheckSetting label={t("settings.normalize")} checked={settings.normalize} onChange={(value) => update("normalize", value)} />
+        <label className="settings-normalization">
+          <span>
+            <strong>{t("settings.normalize")}</strong>
+            <small>{t("settings.normalizeHint")}</small>
+          </span>
+          <input type="checkbox" checked={settings.normalize} onChange={(event) => update("normalize", event.target.checked)} />
+        </label>
+      </div>
+      <div className="settings-toggles settings-toggles-compact">
         <CheckSetting label={t("settings.cleanTags")} checked={settings.clean_tags} onChange={(value) => update("clean_tags", value)} />
         <CheckSetting label={t("settings.copyCovers")} checked={settings.copy_covers} onChange={(value) => update("copy_covers", value)} />
         <CheckSetting label={t("settings.checkUpdates")} checked={settings.check_updates} onChange={(value) => update("check_updates", value)} />

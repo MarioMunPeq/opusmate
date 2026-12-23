@@ -22,7 +22,7 @@ use opusmate_core::metatags::{TagUpdates, first_value, read_tag_snapshot, read_t
 use opusmate_core::naming::sanitize_filename;
 use opusmate_core::organize::{OrganizeOptions, organize_files_with_progress};
 use opusmate_core::playlist::{build_m3u, write_m3u};
-use opusmate_core::r128::{apply_opus_gain, gain_for_target_lufs};
+use opusmate_core::r128::{apply_opus_gain, gain_for_target_lufs_with_peak};
 use opusmate_core::reports::{ReportFormat, write_report};
 use opusmate_core::watermarks::{WatermarkRules, clean_text, detect_watermarks_with_progress};
 use opusmate_core::{CoreError, Result};
@@ -1603,14 +1603,26 @@ fn analyze_r128(
         .get("targetLufs")
         .and_then(Value::as_f64)
         .unwrap_or(-18.0);
+    let true_peak_ceiling = options
+        .get("targetTruePeakDb")
+        .and_then(Value::as_f64)
+        .unwrap_or(-1.0);
     progress.stage("progress.measuringLoudness");
     let mut rows = Vec::new();
     for (index, path) in paths.iter().enumerate() {
         ensure_not_cancelled(progress)?;
         progress.update(index, paths.len(), path);
+        if AudioFormat::from_path(path) != Some(AudioFormat::Opus) {
+            continue;
+        }
         let analysis = analyze_audio(path, option_path(options, "ffmpeg").as_deref())?;
         if let Some(measured) = analysis.integrated_lufs {
-            let gain = gain_for_target_lufs(measured, target)?;
+            let gain = gain_for_target_lufs_with_peak(
+                measured,
+                analysis.true_peak_dbfs,
+                target,
+                true_peak_ceiling,
+            )?;
             rows.push(change(
                 &index.to_string(),
                 path,
@@ -1619,8 +1631,11 @@ fn analyze_r128(
                 &format!("{gain:+.1} dB"),
                 Message::new("detail.r128.target")
                     .with("target", format!("{target:.1}"))
-                    .es(format!("Objetivo {target:.1} LUFS")),
-                AudioFormat::from_path(path).is_some_and(|format| format == AudioFormat::Opus),
+                    .with("ceiling", format!("{true_peak_ceiling:.1}"))
+                    .es(format!(
+                        "Objetivo {target:.1} LUFS; techo {true_peak_ceiling:.1} dBTP"
+                    )),
+                true,
             ));
         }
     }

@@ -29,6 +29,7 @@ pub struct AudioProbe {
 pub struct AudioAnalysis {
     pub path: PathBuf,
     pub integrated_lufs: Option<f64>,
+    pub true_peak_dbfs: Option<f64>,
     pub sample_rate: u32,
     pub channels: usize,
     pub duration_seconds: f64,
@@ -221,10 +222,14 @@ fn analyze_symphonia(path: &Path) -> Result<AudioAnalysis> {
                 )));
             }
             meter = Some(
-                EbuR128::new(channel_count as u32, sample_rate, Mode::I | Mode::HISTOGRAM)
-                    .map_err(|error| {
-                        CoreError::Metadata(format!("No se pudo iniciar el medidor LUFS: {error}"))
-                    })?,
+                EbuR128::new(
+                    channel_count as u32,
+                    sample_rate,
+                    Mode::I | Mode::HISTOGRAM | Mode::TRUE_PEAK,
+                )
+                .map_err(|error| {
+                    CoreError::Metadata(format!("No se pudo iniciar el medidor LUFS: {error}"))
+                })?,
             );
             fft = Some(fft_planner.plan_fft_forward(FFT_SIZE));
         } else if sample_rate != spec.rate() || channel_count != spec.channels().count() {
@@ -283,10 +288,20 @@ fn analyze_symphonia(path: &Path) -> Result<AudioAnalysis> {
             *magnitude /= total_magnitude;
         }
     }
-    let integrated_lufs = meter.and_then(|meter| meter.loudness_global().ok());
+    let integrated_lufs = meter
+        .as_ref()
+        .and_then(|meter| meter.loudness_global().ok());
+    let true_peak_dbfs = meter.as_ref().and_then(|meter| {
+        (0..channel_count)
+            .filter_map(|channel| meter.true_peak(channel as u32).ok())
+            .filter(|peak| peak.is_finite() && *peak > 0.0)
+            .map(|peak| 20.0 * peak.log10())
+            .reduce(f64::max)
+    });
     Ok(AudioAnalysis {
         path: path.to_path_buf(),
         integrated_lufs,
+        true_peak_dbfs,
         sample_rate,
         channels: channel_count,
         duration_seconds: total_frames as f64 / f64::from(sample_rate),

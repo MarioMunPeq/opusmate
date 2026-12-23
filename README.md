@@ -105,7 +105,7 @@ vista previa antes de tocar nada y cancelación real cuando algo tarda demasiado
 | **CLI** | Todos los flujos anteriores desde la terminal, con `--dry-run`, informes JSON/CSV y configuración persistente. |
 | **Idioma** | Interfaz en español e inglés, con cambio inmediato desde Ajustes; fechas, tamaños, números y plurales se adaptan al idioma. |
 | **Apariencia** | Rediseño Analog Studio con tema Oscuro, Claro o Sistema, navegación lateral, área de trabajo con inspector, barra de transporte y tipografías locales. Respeta la preferencia del sistema para movimiento reducido. |
-| **Tema y comodidad** | Paleta de comandos `Ctrl+K`, atajos `Ctrl+,`, `Ctrl+O` y `Ctrl+1–8`, ajustes por herramienta recordados entre sesiones, notificación del sistema al terminar tareas de más de 10 s, opción de apagar el equipo al terminar (cancelable) y menú contextual «Convertir con OpusMate» en el Explorador de Windows. |
+| **Tema y comodidad** | Paleta de comandos `Ctrl+K`, atajos `Ctrl+,`, `Ctrl+O` y `Ctrl+1–9`, ajustes por herramienta recordados entre sesiones, notificación del sistema al terminar tareas de más de 10 s, opción de apagar el equipo al terminar (cancelable) y menú contextual «Convertir con OpusMate» en el Explorador de Windows. |
 
 ## Descarga e instalación
 

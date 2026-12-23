@@ -7,7 +7,7 @@ import { isMessage, useI18n, type I18nValue, type Message } from "../i18n";
 import type { AppSettings } from "./SettingsPanel";
 import { AccessibleSelect } from "./AccessibleSelect";
 
-type SectionName = "compare" | "library" | "watermarks" | "metadata" | "covers" | "duplicates";
+type SectionName = "compare" | "library" | "normalize" | "watermarks" | "metadata" | "covers" | "duplicates";
 type OptionValue = string | boolean | number | string[];
 type Options = Record<string, OptionValue>;
 
@@ -71,8 +71,8 @@ const operations: Record<SectionName, { id: string; labelKey: string }[]> = {
     { id: "organize", labelKey: "tools.organize" },
     { id: "cue", labelKey: "tools.cue" },
     { id: "report", labelKey: "tools.report" },
-    { id: "normalize-r128", labelKey: "tools.r128" },
   ],
+  normalize: [{ id: "normalize-r128", labelKey: "nav.normalize" }],
   watermarks: [{ id: "watermarks", labelKey: "tools.watermarks" }],
   metadata: [
     { id: "metadata-normalize", labelKey: "tools.normalizeText" },
@@ -116,6 +116,7 @@ const defaultOptions: Options = {
   format: "opus",
   quality: "128",
   targetLufs: -18,
+  targetTruePeakDb: -1,
   moveFiles: false,
   maxDimension: 1000,
 };
@@ -381,10 +382,11 @@ export function FeatureWorkbench({ section, paths, settings, inspectorTarget, pa
 
   const controls = (
     <div className="workbench-controls">
-      <label className="tool-select">
+      {section !== "normalize" && <label className="tool-select">
         <span>{t("workbench.tool")}</span>
         <AccessibleSelect value={operation} ariaLabel={t("workbench.tool")} onChange={(value) => { setOperation(value); setAnalysis(null); setUndoAvailable(false); }} options={operations[section].map((item) => ({ value: item.id, label: t(item.labelKey) }))} />
-      </label>
+      </label>}
+      {section === "normalize" && <p className="r128-hint">{t("normalize.hint")}</p>}
       {renderOptions(operation, options, setOption, pickPath, pickOutput, paths, t)}
       <button className="button-primary" onClick={() => void analyze()} disabled={busy} aria-busy={busy}>
         {busy ? <span className="button-spinner" aria-hidden="true" /> : <WandSparkles size={16} />} {busy ? t("workbench.analyzing") : t("workbench.analyze")}
@@ -606,7 +608,12 @@ function renderOptions(
         </>
       );
     case "normalize-r128":
-      return <TextInput label={t("workbench.option.targetLufs")} value={String(options.targetLufs)} onChange={(value) => setOption("targetLufs", Number(value))} />;
+      return (
+        <>
+          <NumberInput label={t("workbench.option.targetLufs")} value={Number(options.targetLufs)} min={-30} max={-5} step={1} onChange={(value) => setOption("targetLufs", value)} />
+          <NumberInput label={t("workbench.option.truePeakCeiling")} value={Number(options.targetTruePeakDb)} min={-6} max={0} step={0.1} onChange={(value) => setOption("targetTruePeakDb", value)} />
+        </>
+      );
     case "convert":
       return (
         <>
@@ -662,6 +669,13 @@ function PathInput({ label, value, onChange, onPick }: { label: string; value: s
 
 function TextInput({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   return <label className="option-field"><span>{label}</span><input value={value} onChange={(event) => onChange(event.target.value)} /></label>;
+}
+
+function NumberInput({ label, value, min, max, step, onChange }: { label: string; value: number; min: number; max: number; step: number; onChange: (value: number) => void }) {
+  return <label className="option-field"><span>{label}</span><input type="number" value={value} min={min} max={max} step={step} onChange={(event) => {
+    const next = event.currentTarget.valueAsNumber;
+    if (Number.isFinite(next)) onChange(next);
+  }} /></label>;
 }
 
 function CheckOption({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {

@@ -653,8 +653,13 @@ h1 { color: var(--text); background: none; -webkit-text-fill-color: currentColor
 .settings-group .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .settings-group .settings-grid > label, .settings-group .settings-toggles label { color: var(--text-dim); font-size: 12px; }
 .settings-group .settings-grid input, .settings-group .settings-grid select { min-height: 42px; font-size: 13px; }
-.settings-group .settings-toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; background: var(--surface-2); }
-.settings-group .settings-toggles label { min-height: 34px; }
+.settings-group .settings-toggles { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 16px; padding: 0; border: 0; background: transparent; }
+.settings-group .settings-toggles-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.settings-group .settings-toggles-compact label { min-height: 36px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
+.settings-normalization { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 15px; border: 1px solid var(--accent-line); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.settings-normalization > span { display: grid; min-width: 0; gap: 4px; }
+.settings-normalization strong { color: var(--text); font-size: 13px; }
+.settings-normalization small { color: var(--text-dim); font-size: 11px; line-height: 1.4; }
 .settings-group .settings-hint { font-size: 12px; }
 .settings-group .settings-update-row, .settings-group .settings-context-row { background: var(--surface-2); }
 .settings-group .settings-update-row span, .settings-group .settings-context-row span { color: var(--text-dim); font-size: 12px; }
@@ -795,11 +800,11 @@ button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: no
 .shutdown-banner { font-size: 12px; }
 .comparison-play-error { font-size: 12px; }
 .library-selection-bar { contain: layout paint; }
-.settings-toggles input[type="checkbox"] { position: relative; width: 42px; height: 24px; min-width: 42px; margin: 0; appearance: none; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-3); accent-color: transparent; cursor: pointer; }
-.settings-toggles input[type="checkbox"]::after { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-faint); content: ""; transition: transform var(--dur) var(--ease), opacity var(--dur) ease; }
-.settings-toggles input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
-.settings-toggles input[type="checkbox"]:checked::after { background: var(--accent-ink); transform: translateX(18px); }
-.settings-toggles input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.settings-toggles input[type="checkbox"], .settings-normalization input[type="checkbox"] { position: relative; width: 34px; height: 18px; min-width: 34px; margin: 0; appearance: none; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-3); accent-color: transparent; cursor: pointer; }
+.settings-toggles input[type="checkbox"]::after, .settings-normalization input[type="checkbox"]::after { position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-faint); content: ""; transition: transform var(--dur) var(--ease), opacity var(--dur) ease; }
+.settings-toggles input[type="checkbox"]:checked, .settings-normalization input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
+.settings-toggles input[type="checkbox"]:checked::after, .settings-normalization input[type="checkbox"]:checked::after { background: var(--accent-ink); transform: translateX(14px); }
+.settings-toggles input[type="checkbox"]:focus-visible, .settings-normalization input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) {
   .command-overlay, .guide-overlay, .command-palette, .guide-card, .toast, .update-notice,
   .convert-file-row,
