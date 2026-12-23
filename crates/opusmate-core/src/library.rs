@@ -838,7 +838,7 @@ mod tests {
         assert_eq!(rows[1]["record_type"], "track");
         assert_eq!(
             rows[1]["path"].as_str().unwrap().to_lowercase(),
-            crate::paths::to_display(&track).to_lowercase()
+            crate::paths::to_display(&crate::paths::canonicalize(&track).unwrap()).to_lowercase()
         );
     }
 
