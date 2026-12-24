@@ -186,6 +186,7 @@ export function FeatureWorkbench({ section, selectedOperation, paths, cacheDirec
   const [storedOptions, setStoredOptions] = useState<Record<string, Options>>(loadStoredToolOptions);
   const [analysis, setAnalysis] = useState<ToolAnalysis | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<"analyze" | "apply" | null>(null);
   const [undoAvailable, setUndoAvailable] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [showLocation, setShowLocation] = useState(false);
@@ -288,6 +289,7 @@ export function FeatureWorkbench({ section, selectedOperation, paths, cacheDirec
       return;
     }
     setBusy(true);
+    setBusyAction("analyze");
     setUndoAvailable(false);
     try {
       const result = await invoke<ToolAnalysis>("analyze_tool", {
@@ -303,6 +305,7 @@ export function FeatureWorkbench({ section, selectedOperation, paths, cacheDirec
       else onNotice("error", t("notice.analyzeError", { detail: translateMessage(error) }));
     } finally {
       setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -317,6 +320,7 @@ export function FeatureWorkbench({ section, selectedOperation, paths, cacheDirec
       return;
     }
     setBusy(true);
+    setBusyAction("apply");
     try {
       const result = await invoke<{ simulated?: boolean; plannedChanges?: number }>("apply_tool", {
         jobId: crypto.randomUUID(),
@@ -335,6 +339,7 @@ export function FeatureWorkbench({ section, selectedOperation, paths, cacheDirec
       else onNotice("error", t("notice.applyError", { detail: translateMessage(error) }));
     } finally {
       setBusy(false);
+      setBusyAction(null);
     }
   }
 
@@ -412,7 +417,7 @@ export function FeatureWorkbench({ section, selectedOperation, paths, cacheDirec
 
   return (
     <section className="workbench-card">
-      <div className={`workbench-flow${analysis ? " has-analysis" : ""}`} role="group" aria-label={t("workbench.flow.title")}>
+      <div className={`workbench-flow${analysis ? " has-analysis" : ""}${undoAvailable ? " has-applied" : ""}`} role="group" aria-label={t("workbench.flow.title")}>
         <div className={`workbench-flow-step${paths.length > 0 ? " is-complete" : " is-current"}`}>
           <span>01</span><div><strong>{t("workbench.flow.input")}</strong><small>{paths.length > 0 ? t("workbench.flow.selected", { count: paths.length }, paths.length) : t("workbench.flow.addFiles")}</small></div>
         </div>
@@ -421,7 +426,7 @@ export function FeatureWorkbench({ section, selectedOperation, paths, cacheDirec
           <span>02</span><div><strong>{t("workbench.flow.analyze")}</strong><small>{analysis ? t("workbench.flow.analyzed") : t("workbench.flow.waiting")}</small></div>
         </div>
         <i aria-hidden="true" />
-        <div className={`workbench-flow-step${analysis ? " is-current" : ""}`}>
+        <div className={`workbench-flow-step${undoAvailable ? " is-complete" : analysis ? " is-current" : ""}`}>
           <span>03</span><div><strong>{t("workbench.flow.review")}</strong><small>{analysis ? t("workbench.flow.reviewReady") : t("workbench.flow.reviewWaiting")}</small></div>
         </div>
       </div>
@@ -437,12 +442,13 @@ export function FeatureWorkbench({ section, selectedOperation, paths, cacheDirec
       {controlsTarget ? createPortal(controls, controlsTarget) : controls}
 
       {busy ? (
-        <div className="empty-state workbench-loading" role="status"><span className="button-spinner" aria-hidden="true" /><strong>{t("workbench.analyzing")}</strong></div>
+        <div className={`empty-state workbench-loading is-${busyAction ?? "analyze"}`} role="status" aria-live="polite"><span className="button-spinner" aria-hidden="true" /><strong>{t(busyAction === "apply" ? "workbench.applying" : "workbench.analyzing")}</strong></div>
       ) : analysis ? (
         <div className="preview-card">
           <div className="preview-toolbar">
             <div>
               {!(analysis.summary.key === "analysis.corrupt" && Number(analysis.summary.count ?? analysis.summary.params?.count ?? 0) === 0) && <strong>{translateMessage(analysis.summary)}</strong>}
+              {undoAvailable && <span className="apply-complete" role="status" aria-live="polite"><Check size={14} aria-hidden="true" />{t("workbench.applyComplete")}</span>}
             </div>
             <div className="preview-actions">
               <button

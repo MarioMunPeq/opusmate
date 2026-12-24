@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
-const baseURL = "http://127.0.0.1:1422";
+const port = process.env.OPUSMATE_TEST_PORT ?? "1433";
+const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -9,10 +10,11 @@ export default defineConfig({
   use: {
     baseURL,
     trace: "retain-on-failure",
+    ...(process.env.OPUSMATE_TEST_CHANNEL === "chrome" ? { channel: "chrome" as const } : {}),
     ...devices["Desktop Chrome"],
   },
   webServer: {
-    command: "node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 1422 --strictPort",
+    command: `node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${port} --strictPort`,
     url: baseURL,
     reuseExistingServer: true,
     timeout: 30_000,

@@ -15,7 +15,7 @@ use crate::{CoreError, Result};
 
 const MUSICBRAINZ_API: &str = "https://musicbrainz.org/ws/2/release/";
 const COVER_ART_API: &str = "https://coverartarchive.org/release/";
-const HTTP_USER_AGENT: &str = "opusmate/0.10.0 (https://github.com/MarioMunPeq/opusmate)";
+const HTTP_USER_AGENT: &str = "opusmate/0.10.1 (https://github.com/MarioMunPeq/opusmate)";
 const MAX_COVER_BYTES: u64 = 20 * 1024 * 1024;
 const MUSICBRAINZ_INTERVAL: Duration = Duration::from_secs(1);
 

@@ -1,6 +1,6 @@
 # Roadmap de OpusMate
 
-Estado de versión: **v0.10.0**. La v1.0 se reserva para corregir errores, verificar los paquetes y publicar una versión estable. OpusMate se mantiene deliberadamente **solo para Windows**.
+Estado de versión: **v0.10.1**. La v1.0 se reserva para corregir errores, verificar los paquetes y publicar una versión estable. OpusMate se mantiene deliberadamente **solo para Windows**.
 Este documento recoge las ideas y su prioridad. Se actualiza a medida que se avanza.
 
 **Leyenda:** `[x]` hecho · `[ ]` pendiente · 🔥 prioridad alta · 💡 idea a valorar

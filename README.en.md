@@ -51,10 +51,10 @@ It is designed for large folders: incremental scanning, parallel conversion,
 a preview before touching anything and real cancellation when something takes
 too long.
 The left navigation groups tools and gives direct access to online lyrics and
-cover searches; the inspector holds settings for the active operation.
+cover searches; options and previews stay in the central workspace.
 
-OpusMate is developed and distributed for **Windows 10/11**. Version 0.10.0
-brings navigation, conversion, library and reliability improvements; version
+OpusMate is developed and distributed for **Windows 10/11**. Version 0.10.1
+brings interface and accessibility refinements on top of 0.10.0; version
 1.0 will focus on stability and reviewing the shipped packages.
 
 Conversion queues are saved so they can be resumed after closing the app;

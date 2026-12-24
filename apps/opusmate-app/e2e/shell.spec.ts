@@ -26,6 +26,26 @@ test("theme controls remain keyboard accessible", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 
+test("command palette returns keyboard focus to its opener", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("opusmate.seenOnboarding", "true"));
+  await page.goto("/");
+  const trigger = page.locator(".command-trigger");
+  await trigger.focus();
+  await trigger.press("Control+k");
+  const input = page.locator(".command-palette input");
+  await expect(input).toBeFocused();
+  await input.press("Escape");
+  await expect(trigger).toBeFocused();
+});
+
+test("reduced-motion preference disables the screen entrance animation", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("opusmate.seenOnboarding", "true"));
+  await page.goto("/");
+  const duration = await page.locator(".stage > .page-heading").evaluate((element) => Number.parseFloat(getComputedStyle(element).animationDuration));
+  expect(duration).toBeLessThan(0.001);
+});
+
 test("online lyrics and cover search are direct left navigation entries", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("opusmate.seenOnboarding", "true"));
   await page.goto("/");

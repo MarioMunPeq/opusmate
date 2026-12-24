@@ -385,6 +385,8 @@ function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
   const [commandIndex, setCommandIndex] = useState(0);
+  const commandTrigger = useRef<HTMLButtonElement>(null);
+  const commandWasOpen = useRef(false);
   const [undoAvailable, setUndoAvailable] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyItems, setHistoryItems] = useState<UndoHistoryItem[]>([]);
@@ -1016,9 +1018,15 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!commandOpen) return;
-    const timer = window.setTimeout(() => commandInput.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
+    if (commandOpen) {
+      commandWasOpen.current = true;
+      const timer = window.setTimeout(() => commandInput.current?.focus(), 0);
+      return () => window.clearTimeout(timer);
+    }
+    if (commandWasOpen.current) {
+      commandWasOpen.current = false;
+      window.requestAnimationFrame(() => commandTrigger.current?.focus());
+    }
   }, [commandOpen]);
 
   useEffect(() => {
@@ -1716,7 +1724,7 @@ function App() {
 
       <section className="workspace">
         <header className="topbar">
-          <button className="command-shortcut command-trigger" onClick={() => { setCommandQuery(""); setCommandIndex(0); setCommandOpen(true); }}><Search size={16} /><span>{t("command.placeholder")}</span><kbd>Ctrl K</kbd></button>
+          <button ref={commandTrigger} className="command-shortcut command-trigger" onClick={() => { setCommandQuery(""); setCommandIndex(0); setCommandOpen(true); }}><Search size={16} /><span>{t("command.placeholder")}</span><kbd>Ctrl K</kbd></button>
           <div className="topbar-actions">
             <button className="icon-button history-trigger" onClick={() => void openOperationHistory()} aria-label={t("history.open")} title={t("history.open")}><History size={17} />{undoAvailable && <i aria-hidden="true" />}</button>
             <div className="theme-switch" role="group" aria-label={t("settings.theme")}>

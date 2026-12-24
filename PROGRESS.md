@@ -17,6 +17,11 @@ Actualizado: 2026-12-24
 - Playwright cubre navegación entre Biblioteca/Ajustes y el control de tema; ambos E2E pasan localmente y CI instala Chromium en el runner. No se versionan navegadores ni binarios.
 - Validación: `cargo fmt`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` (130 pruebas), lint/build frontend y 2 E2E Playwright correctos.
 
+## Publicación de la v0.10.1 (Windows)
+
+- La v0.10.1 incluye ajustes visuales y de accesibilidad de escritorio, conserva la navegación izquierda y no cambia las operaciones de audio.
+- Las pruebas E2E cubren los estados visuales y de operación con datos sintéticos; las capturas generadas se retiraron del repositorio.
+
 ## Publicación de la v0.10.0 (Windows)
 
 - La v0.10.0 reúne la navegación lateral, colas reanudables, historial selectivo,

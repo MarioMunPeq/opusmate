@@ -6,8 +6,12 @@
   --ok: #5fd3a6; --warn: #ffc857; --danger: #ff5d6c;
   --radius-lg: 18px; --radius: 12px; --radius-sm: 8px;
   --radius-xs: 6px;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px;
+  --control-h: 40px; --control-h-compact: 36px;
+  --taskbar-space: 112px;
+  --motion-fast: 140ms; --motion-panel: 220ms;
   --shadow-1: 0 1px 0 rgb(255 255 255 / .04) inset, 0 8px 24px rgb(0 0 0 / .35);
-  --ease: cubic-bezier(.22, 1, .36, 1); --dur: 180ms;
+  --ease: cubic-bezier(.22, 1, .36, 1); --dur: var(--motion-fast);
   --font-display: "Space Grotesk", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --font-body: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1
+
+- Afinados los tamaños de controles y la tabla de Biblioteca en ventanas de escritorio.
+- La paleta de comandos devuelve el foco al activador y las herramientas muestran claramente análisis y aplicación.
+- Añadidos escenarios E2E para todos los grupos de operaciones, estados de tareas, temas e idiomas.
+
 ## 0.10.0
 
 - Reorganizado el rail izquierdo con accesos visibles a letras online y búsqueda de carátulas; las operaciones de metadatos, carátulas, organización e informes se eligen desde la izquierda y el inspector queda para sus opciones.

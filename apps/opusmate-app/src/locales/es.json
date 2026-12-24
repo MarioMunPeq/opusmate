@@ -231,6 +231,7 @@
   "workbench.analyzing": "Analizando…",
   "workbench.apply": "Aplicar ({count})",
   "workbench.applying": "Aplicando…",
+  "workbench.applyComplete": "Cambios aplicados. Puedes deshacer la última operación.",
   "workbench.selectAll": "Seleccionar todo",
   "workbench.deselectAll": "Quitar selección",
   "workbench.location": "Ubicación",

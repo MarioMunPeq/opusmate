@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{CoreError, Result};
 
 const LRCLIB_API: &str = "https://lrclib.net/api/get";
-const USER_AGENT: &str = "OpusMate/0.10.0 (https://github.com/MarioMunPeq/opusmate)";
+const USER_AGENT: &str = "OpusMate/0.10.1 (https://github.com/MarioMunPeq/opusmate)";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -49,11 +49,11 @@ calidad audible, y de paso limpia metadatos, carátulas y nombres de archivo.
 Está pensado para carpetas grandes: escaneo incremental, conversión en paralelo,
 vista previa antes de tocar nada y cancelación real cuando algo tarda demasiado.
 El menú lateral muestra las herramientas por grupos y da acceso directo a la
-búsqueda online de letras y carátulas; el inspector contiene las opciones de la
-operación activa.
+búsqueda online de letras y carátulas; las opciones y vistas previas se muestran
+en el espacio central.
 
-OpusMate se desarrolla y distribuye para **Windows 10/11**. La v0.10.0 reúne
-mejoras de navegación, conversión, biblioteca y robustez; la v1.0 se centrará
+OpusMate se desarrolla y distribuye para **Windows 10/11**. La v0.10.1 reúne
+ajustes de interfaz y accesibilidad sobre la v0.10.0; la v1.0 se centrará
 en estabilidad y revisión de los paquetes de salida.
 
 Las colas de conversión se guardan para reanudarlas después de cerrar la app;
