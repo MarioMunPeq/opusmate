@@ -147,13 +147,25 @@ impl ToolUndo {
                 "No se seleccionaron archivos reversibles.".to_owned(),
             ));
         }
+        let created_to_remove = partial
+            .created
+            .iter()
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        let backup_paths_to_remove = partial
+            .backup
+            .as_ref()
+            .into_iter()
+            .flat_map(|backup| backup.entries.iter().map(|entry| entry.original.clone()))
+            .collect::<std::collections::HashSet<_>>();
+
         undo(&partial)?;
         self.created
-            .retain(|path| !selected.contains(&undo_path_key(path)));
+            .retain(|path| !created_to_remove.contains(path));
         if let Some(backup) = &mut self.backup {
             backup
                 .entries
-                .retain(|entry| !selected.contains(&undo_path_key(&entry.original)));
+                .retain(|entry| !backup_paths_to_remove.contains(&entry.original));
             if backup.entries.is_empty() {
                 self.backup = None;
             }
