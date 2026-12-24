@@ -119,7 +119,7 @@ impl ToolUndo {
     pub fn undo_paths(&mut self, selected: &[PathBuf]) -> Result<()> {
         let selected = selected
             .iter()
-            .map(|path| opusmate_core::paths::to_display(path).to_lowercase())
+            .map(|path| undo_path_key(path))
             .collect::<std::collections::HashSet<String>>();
         let partial = ToolUndo {
             backup: self
@@ -130,11 +130,7 @@ impl ToolUndo {
                     entries: backup
                         .entries
                         .iter()
-                        .filter(|entry| {
-                            selected.contains(
-                                &opusmate_core::paths::to_display(&entry.original).to_lowercase(),
-                            )
-                        })
+                        .filter(|entry| selected.contains(&undo_path_key(&entry.original)))
                         .cloned()
                         .collect(),
                 })
@@ -142,9 +138,7 @@ impl ToolUndo {
             created: self
                 .created
                 .iter()
-                .filter(|path| {
-                    selected.contains(&opusmate_core::paths::to_display(path).to_lowercase())
-                })
+                .filter(|path| selected.contains(&undo_path_key(path)))
                 .cloned()
                 .collect(),
         };
@@ -154,20 +148,24 @@ impl ToolUndo {
             ));
         }
         undo(&partial)?;
-        self.created.retain(|path| {
-            !selected.contains(&opusmate_core::paths::to_display(path).to_lowercase())
-        });
+        self.created
+            .retain(|path| !selected.contains(&undo_path_key(path)));
         if let Some(backup) = &mut self.backup {
-            backup.entries.retain(|entry| {
-                !selected
-                    .contains(&opusmate_core::paths::to_display(&entry.original).to_lowercase())
-            });
+            backup
+                .entries
+                .retain(|entry| !selected.contains(&undo_path_key(&entry.original)));
             if backup.entries.is_empty() {
                 self.backup = None;
             }
         }
         Ok(())
     }
+}
+
+fn undo_path_key(path: &Path) -> String {
+    opusmate_core::paths::canonical_or_original(path)
+        .to_string_lossy()
+        .to_lowercase()
 }
 
 pub struct ToolApplyFailure {
