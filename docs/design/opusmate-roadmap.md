@@ -1,12 +1,12 @@
 ---
 name: opusmate-roadmap
-description: Implement the pending items of OpusMate's ROADMAP.md for the v0.9.9 mega release and Windows-only v1.0 stabilization. Use whenever asked to add a roadmap feature, continue the roadmap, or decide what to build next.
+description: Implement the pending items of OpusMate's ROADMAP.md for the v0.10.0 mega release and Windows-only v1.0 stabilization. Use whenever asked to add a roadmap feature, continue the roadmap, or decide what to build next.
 ---
 
 # OpusMate: roadmap completion
 
 ## Context
-OpusMate is a Rust workspace (`crates/opusmate-core`, `opusmate-cli`) plus a Tauri 2 + React/TypeScript app in `apps/opusmate-app`. Target version: v0.9.9 mega release for Windows only. v1.0 is a stabilization release focused on bug fixes, package/license review, installation and updater verification, and documentation. Linux and macOS are out of scope.
+OpusMate is a Rust workspace (`crates/opusmate-core`, `opusmate-cli`) plus a Tauri 2 + React/TypeScript app in `apps/opusmate-app`. Target version: v0.10.0 mega release for Windows only. v1.0 is a stabilization release focused on bug fixes, package/license review, installation and updater verification, and documentation. Linux and macOS are out of scope.
 
 ## Hard rules
 - Do NOT make git commits or `git add`. The user reviews and commits.

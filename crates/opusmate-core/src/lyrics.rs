@@ -45,6 +45,17 @@ pub fn find_lyrics(
     )
 }
 
+/// Elige la letra que se incrusta en el archivo: prefiere la versión
+/// sincronizada (LRC con marcas de tiempo) y recurre a la plana si no existe.
+pub fn lyrics_for_embedding(record: &LyricsRecord) -> Option<String> {
+    let non_empty = |text: &Option<String>| {
+        text.as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+    };
+    non_empty(&record.synced_lyrics).or_else(|| non_empty(&record.plain_lyrics))
+}
+
 fn find_lyrics_at(
     endpoint: &str,
     title: &str,
@@ -179,6 +190,36 @@ mod tests {
     use std::net::TcpListener;
 
     use super::*;
+
+    fn record(synced: Option<&str>, plain: Option<&str>) -> LyricsRecord {
+        LyricsRecord {
+            track_name: "Example".to_owned(),
+            artist_name: "Artist".to_owned(),
+            album_name: None,
+            duration: 180.0,
+            instrumental: false,
+            plain_lyrics: plain.map(str::to_owned),
+            synced_lyrics: synced.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn prefers_synced_lyrics_and_falls_back_to_plain() {
+        let synced = "[00:12.34]First line\n[00:17.80]Second line";
+        assert_eq!(
+            lyrics_for_embedding(&record(Some(synced), Some("Plain"))).as_deref(),
+            Some(synced)
+        );
+        assert_eq!(
+            lyrics_for_embedding(&record(None, Some("Plain"))).as_deref(),
+            Some("Plain")
+        );
+        assert_eq!(
+            lyrics_for_embedding(&record(Some("  \n "), Some("Plain"))).as_deref(),
+            Some("Plain")
+        );
+        assert_eq!(lyrics_for_embedding(&record(None, None)), None);
+    }
 
     #[test]
     fn fetches_and_caches_lyrics_without_repeating_the_request() {

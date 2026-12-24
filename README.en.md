@@ -51,7 +51,7 @@ It is designed for large folders: incremental scanning, parallel conversion,
 a preview before touching anything and real cancellation when something takes
 too long.
 
-OpusMate is developed and distributed for **Windows 10/11**. Version 0.9.8
+OpusMate is developed and distributed for **Windows 10/11**. Version 0.9.9
 includes the features completed so far; the next feature release will add more,
 and version 1.0 will focus on stability and reviewing
 the shipped packages.

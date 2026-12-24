@@ -15,7 +15,7 @@ use opusmate_core::covers::{
 use opusmate_core::cue::{CueSplitOptions, load_cue, split_cue};
 use opusmate_core::duplicates::{DuplicateMode, find_duplicates_with_progress, move_duplicate};
 use opusmate_core::formats::{AudioFormat, OutputFormat};
-use opusmate_core::lyrics::find_lyrics;
+use opusmate_core::lyrics::{find_lyrics, lyrics_for_embedding};
 use opusmate_core::message::Message;
 use opusmate_core::metadata::{
     TextRules, find_incomplete_with_progress, normalize_tags_with_progress, parse_filename,
@@ -1221,12 +1221,10 @@ fn analyze_lyrics(
         if found.instrumental {
             continue;
         }
-        let after = found
-            .plain_lyrics
-            .filter(|text| !text.trim().is_empty())
-            .or_else(|| found.synced_lyrics.map(strip_lyric_timestamps))
-            .unwrap_or_default();
-        if after.trim().is_empty() || after == first_value(&tags, "lyrics") {
+        let Some(after) = lyrics_for_embedding(&found) else {
+            continue;
+        };
+        if after == first_value(&tags, "lyrics") {
             continue;
         }
         rows.push(change(
@@ -1255,18 +1253,6 @@ fn analyze_lyrics(
         rows,
         detail: json!({ "provider": "LRCLIB" }),
     })
-}
-
-fn strip_lyric_timestamps(synced: String) -> String {
-    synced
-        .lines()
-        .map(|line| {
-            line.split_once(']')
-                .filter(|(timestamp, _)| timestamp.starts_with('['))
-                .map_or(line, |(_, text)| text)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 fn analyze_duplicates(

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.9
+
+- La búsqueda de letras ahora prefiere la letra sincronizada (LRC con marcas de tiempo) y la incrusta tal cual en el archivo; si no está disponible, usa la letra normal.
+
 ## 0.9.8
 
 - Corregido el scroll de Biblioteca: la lista virtualizada vuelve a tener su propia zona de desplazamiento y el filtro aparece por encima de la tabla.

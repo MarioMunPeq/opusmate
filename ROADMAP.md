@@ -1,6 +1,6 @@
 # Roadmap de OpusMate
 
-Estado de versión: **v0.9.8**. La siguiente versión grande reunirá las funciones pendientes; la v1.0 se reserva para corregir errores, verificar los paquetes y publicar una versión estable. OpusMate se mantiene deliberadamente **solo para Windows**.
+Estado de versión: **v0.9.9**. La siguiente versión grande reunirá las funciones pendientes; la v1.0 se reserva para corregir errores, verificar los paquetes y publicar una versión estable. OpusMate se mantiene deliberadamente **solo para Windows**.
 Este documento recoge las ideas y su prioridad. Se actualiza a medida que se avanza.
 
 **Leyenda:** `[x]` hecho · `[ ]` pendiente · 🔥 prioridad alta · 💡 idea a valorar
@@ -13,8 +13,8 @@ Este documento recoge las ideas y su prioridad. Se actualiza a medida que se ava
 |------|----------|---------------------|
 | 1. Difusión y feedback | Que se vea, que lo prueben y recoger fallos | v0.5.x |
 | 2. Comodidad | Actualizaciones automáticas, inglés, tema, atajos, notificaciones, menú contextual y estudio visual | v0.6 – v0.8.5 |
-| 3. Funciones inteligentes | Vigilancia, perfiles y herramientas de biblioteca | v0.9.9 |
-| 4. Calidad y alcance | Automatización, seguridad, empaquetado y documentación de Windows | v0.9.9 – v1.0 |
+| 3. Funciones inteligentes | Vigilancia, perfiles y herramientas de biblioteca | v0.10.0 |
+| 4. Calidad y alcance | Automatización, seguridad, empaquetado y documentación de Windows | v0.10.0 – v1.0 |
 
 ---
 
@@ -168,11 +168,11 @@ avisos flotantes coherentes con el acento elegido.
 
 ---
 
-## Fase 3: Funciones inteligentes (v0.8 – v0.9.9)
+## Fase 3: Funciones inteligentes (v0.8 – v0.10.0)
 
-### Mega versión v0.9.9 (en preparación)
+### Mega versión v0.10.0 (en preparación)
 
-La v0.9.9 concentra las funciones pendientes de mayor valor del roadmap en una
+La v0.10.0 concentra las funciones pendientes de mayor valor del roadmap en una
 versión grande para Windows. El trabajo se hará en incrementos revisables; cada
 función debe conservar el flujo no destructivo, el uso sin conexión cuando no
 necesite red y la paridad de la CLI cuando corresponda. Las consultas externas
@@ -204,7 +204,7 @@ documentación de Windows.
 
 ---
 
-## Fase 4: Calidad y alcance de Windows (v0.9.9 – v1.0)
+## Fase 4: Calidad y alcance de Windows (v0.10.0 – v1.0)
 
 - [ ] Tests de interfaz de extremo a extremo (Playwright) y test de integración del flujo completo
 - [ ] Tests de rendimiento (benchmarks) en CI para detectar regresiones

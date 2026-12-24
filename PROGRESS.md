@@ -1,9 +1,12 @@
 # Progreso de OpusMate
 
-Actualizado: 2026-12-23
+Actualizado: 2026-12-24
 
-## Publicación de la v0.9.8 (Windows)
+## Publicación de la v0.9.9 (Windows)
 
+- La v0.9.9 añade la letra sincronizada: la búsqueda prefiere el texto LRC
+  con marcas de tiempo de LRCLIB y lo incrusta intacto en el archivo; si no hay
+  versión sincronizada, incrusta la letra normal.
 - La v0.9.8 incluye ajustes pequeños de scroll y arranque sobre la base de la
   v0.9.7. Las funciones
   que siguen pendientes pasan a la siguiente versión grande. El producto se
