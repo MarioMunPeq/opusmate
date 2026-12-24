@@ -95,7 +95,7 @@ fn size_difference(original: u64, converted: u64) -> i64 {
 }
 
 fn reduction_percent(original: u64, converted: u64) -> Option<f64> {
-    (original != 0).then(|| (original as f64 - converted as f64) / original as f64 * 100.0)
+    (original != 0).then_some((original as f64 - converted as f64) / original as f64 * 100.0)
 }
 
 #[cfg(test)]
