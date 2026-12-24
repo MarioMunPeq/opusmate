@@ -50,11 +50,17 @@ names.
 It is designed for large folders: incremental scanning, parallel conversion,
 a preview before touching anything and real cancellation when something takes
 too long.
+The left navigation groups tools and gives direct access to online lyrics and
+cover searches; the inspector holds settings for the active operation.
 
-OpusMate is developed and distributed for **Windows 10/11**. Version 0.9.9
-includes the features completed so far; the next feature release will add more,
-and version 1.0 will focus on stability and reviewing
-the shipped packages.
+OpusMate is developed and distributed for **Windows 10/11**. Version 0.10.0
+brings navigation, conversion, library and reliability improvements; version
+1.0 will focus on stability and reviewing the shipped packages.
+
+Conversion queues are saved so they can be resumed after closing the app;
+they can be paused between tracks and only failed files can be retried.
+Settings includes a simulation mode for reviewing operations without applying
+them, configurable undo-history retention and per-file undo.
 
 ## Demo and screenshots
 
@@ -103,14 +109,14 @@ the shipped packages.
 
 | Section | What it does |
 |---|---|
-| **Convert** | Opus, MP3, AAC and FLAC; 64–256 kbps presets, automatic mode and a cap so it never exceeds the bitrate of a lossy source. R128/LUFS, watermark cleanup, covers and file-name template options. Summary with savings and grouped reasons. |
+| **Convert** | Opus, MP3, AAC and FLAC; 64–256 kbps presets, automatic mode and a cap so it never exceeds the bitrate of a lossy source. Pause and resume queues, persistence after closing, and retry failed files. R128/LUFS, watermark cleanup, covers and file-name template options. Summary with savings and grouped reasons. |
 | **Compare** | Size, savings, bitrate, loudness, waveform and average spectrum; A/B listening and detection of possible fake lossless files. |
 | **Library** | Incremental SQLite scanning, statistics, search, filters, sorting, pagination and optional columns. |
 | **Watermarks** | Detection in names and tags, configurable cleanup with `rules.example.toml`, dry-run and protection of identity fields. |
 | **Metadata** | Bulk editing, autofill from file name, text normalization, incomplete-field audit, pruning and template-based renaming. |
 | **Covers** | Extract, embed, remove, resize, search MusicBrainz/Cover Art Archive and cache thumbnails. |
 | **Duplicates** | Search by content, tags, name, duration or optional acoustic fingerprint (`fpcalc`); recoverable moves. |
-| **Tools** | Artist/Album organization, M3U/M3U8 playlists, direct CUE splitting to Opus, backups and restore. |
+| **Tools** | Artist/Album organization, M3U/M3U8 playlists, direct CUE splitting to Opus, backups and restore. Global simulation mode prevents changes from being applied. |
 | **CLI** | Every flow above from the terminal, with `--dry-run`, JSON/CSV reports and persistent configuration. |
 | **Language** | Spanish and English interface, switched instantly from Settings; dates, sizes, numbers and plurals adapt to the language. |
 | **Appearance** | Analog Studio redesign with Dark, Light or System theme, a left navigation rail, stage and inspector, transport bar and locally bundled fonts. Respects the operating system's reduced-motion preference. |

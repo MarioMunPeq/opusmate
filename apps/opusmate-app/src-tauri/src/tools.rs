@@ -83,6 +83,7 @@ pub struct UndoHistoryItem {
     pub created_unix_ms: u64,
     pub reversible: bool,
     pub file_count: usize,
+    pub paths: Vec<String>,
 }
 
 impl ToolUndo {
@@ -103,6 +104,69 @@ impl ToolUndo {
             backup: None,
             created: paths,
         }
+    }
+
+    pub fn paths(&self) -> Vec<PathBuf> {
+        let mut paths = self.created.clone();
+        if let Some(backup) = &self.backup {
+            paths.extend(backup.entries.iter().map(|entry| entry.original.clone()));
+        }
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    pub fn undo_paths(&mut self, selected: &[PathBuf]) -> Result<()> {
+        let selected = selected
+            .iter()
+            .map(|path| opusmate_core::paths::to_display(path).to_lowercase())
+            .collect::<std::collections::HashSet<String>>();
+        let partial = ToolUndo {
+            backup: self
+                .backup
+                .as_ref()
+                .map(|backup| Backup {
+                    directory: backup.directory.clone(),
+                    entries: backup
+                        .entries
+                        .iter()
+                        .filter(|entry| {
+                            selected.contains(
+                                &opusmate_core::paths::to_display(&entry.original).to_lowercase(),
+                            )
+                        })
+                        .cloned()
+                        .collect(),
+                })
+                .filter(|backup| !backup.entries.is_empty()),
+            created: self
+                .created
+                .iter()
+                .filter(|path| {
+                    selected.contains(&opusmate_core::paths::to_display(path).to_lowercase())
+                })
+                .cloned()
+                .collect(),
+        };
+        if partial.is_empty() {
+            return Err(CoreError::InvalidInput(
+                "No se seleccionaron archivos reversibles.".to_owned(),
+            ));
+        }
+        undo(&partial)?;
+        self.created.retain(|path| {
+            !selected.contains(&opusmate_core::paths::to_display(path).to_lowercase())
+        });
+        if let Some(backup) = &mut self.backup {
+            backup.entries.retain(|entry| {
+                !selected
+                    .contains(&opusmate_core::paths::to_display(&entry.original).to_lowercase())
+            });
+            if backup.entries.is_empty() {
+                self.backup = None;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -2042,6 +2106,50 @@ mod tests {
             bytes.extend(std::iter::repeat_n(0, frame_size - 4));
         }
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn undo_can_restore_one_created_file_without_touching_siblings() {
+        let directory = TestDirectory::new();
+        let first = directory.path().join("first.opus");
+        let second = directory.path().join("second.opus");
+        std::fs::write(&first, b"first").unwrap();
+        std::fs::write(&second, b"second").unwrap();
+        let mut undo = ToolUndo::from_created(vec![first.clone(), second.clone()]);
+
+        undo.undo_paths(std::slice::from_ref(&first)).unwrap();
+
+        assert!(!first.exists());
+        assert!(second.exists());
+        assert_eq!(undo.file_count(), 1);
+    }
+
+    #[test]
+    fn undo_can_restore_one_backup_file_without_restoring_siblings() {
+        let directory = TestDirectory::new();
+        let first = directory.path().join("first.mp3");
+        let second = directory.path().join("second.mp3");
+        std::fs::write(&first, b"before first").unwrap();
+        std::fs::write(&second, b"before second").unwrap();
+        let backup_dir = directory.path().join("backups");
+        let backup = opusmate_core::backup::create_backup(
+            &[first.clone(), second.clone()],
+            Some(&backup_dir),
+            "selective-test",
+        )
+        .unwrap();
+        std::fs::write(&first, b"after first").unwrap();
+        std::fs::write(&second, b"after second").unwrap();
+        let mut undo = ToolUndo {
+            backup: Some(backup),
+            created: Vec::new(),
+        };
+
+        undo.undo_paths(std::slice::from_ref(&first)).unwrap();
+
+        assert_eq!(std::fs::read(&first).unwrap(), b"before first");
+        assert_eq!(std::fs::read(&second).unwrap(), b"after second");
+        assert_eq!(undo.file_count(), 1);
     }
 
     #[test]

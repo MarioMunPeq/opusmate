@@ -4,6 +4,8 @@
 # Frontend
 /apps/opusmate-app/node_modules/
 /apps/opusmate-app/dist/
+/apps/opusmate-app/test-results/
+/apps/opusmate-app/playwright-report/
 /apps/opusmate-app/tsconfig.tsbuildinfo
 /apps/opusmate-app/src-tauri/target/
 

@@ -61,7 +61,7 @@ Provide a light theme ("Paper": warm off-white #f6f1ea, ink #1c1815, same ember 
 - One hero accent moment per screen. Everything else stays neutral.
 
 ## Layout (replaces sidebar + stacked cards)
-- **Left rail** (72px, icons + tiny labels; expands to 220px on hover/pin). Groups: Work (Convertir, Comparar, Biblioteca), Tools (Marcas de agua, Metadatos, Cabeceras, Duplicados), then Ajustes at the bottom. Active item: ember pill + 2px indicator.
+- **Left rail** (72px, icons + tiny labels; expands to 220px on hover/pin). Groups: Work (Convertir, Normalizar, Comparar, Biblioteca), quick online actions (lyrics and cover search), Metadata, Covers, and Organize/Review. Operation links stay in the left rail and are expanded by default; the inspector holds options for the selected operation. Ajustes stays at the bottom. Active item: ember pill + 2px indicator.
 - **Stage + Inspector**: main area is a large "stage" (the content of the screen). Settings live in a right-side **inspector panel** (~320px, collapsible), not in giant stacked forms.
 - **Transport bar** (fixed bottom, 64px): global progress meter, files done / total, ETA, speed, and the primary action button. Visible on every screen that runs jobs.
 - **Command palette** (Ctrl/Cmd+K): jump to any screen or action. Fuzzy filter, keyboard only, no libraries.

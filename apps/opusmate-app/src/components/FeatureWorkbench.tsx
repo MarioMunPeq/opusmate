@@ -54,10 +54,11 @@ export interface WorkbenchPalette {
 
 interface FeatureWorkbenchProps {
   section: SectionName;
+  selectedOperation?: string;
   paths: string[];
   cacheDirectory?: string;
   settings?: AppSettings | null;
-  inspectorTarget?: HTMLDivElement | null;
+  controlsTarget?: HTMLDivElement | null;
   paletteRef?: MutableRefObject<WorkbenchPalette | null>;
   onUndoAvailabilityChange?: (available: boolean) => void;
   onNotice: (kind: "success" | "error" | "info", text: string) => void;
@@ -179,9 +180,9 @@ function persistToolOptions(stored: Record<string, Options>) {
 }
 
 const rowHeight = 62;
-export function FeatureWorkbench({ section, paths, cacheDirectory, settings, inspectorTarget, paletteRef, onUndoAvailabilityChange, onNotice }: FeatureWorkbenchProps) {
+export function FeatureWorkbench({ section, selectedOperation, paths, cacheDirectory, settings, controlsTarget, paletteRef, onUndoAvailabilityChange, onNotice }: FeatureWorkbenchProps) {
   const { t, translateMessage } = useI18n();
-  const [operation, setOperation] = useState(operations[section][0].id);
+  const [operation, setOperation] = useState(selectedOperation ?? operations[section][0].id);
   const [storedOptions, setStoredOptions] = useState<Record<string, Options>>(loadStoredToolOptions);
   const [analysis, setAnalysis] = useState<ToolAnalysis | null>(null);
   const [busy, setBusy] = useState(false);
@@ -190,6 +191,15 @@ export function FeatureWorkbench({ section, paths, cacheDirectory, settings, ins
   const [showLocation, setShowLocation] = useState(false);
   const [viewportHeight, setViewportHeight] = useState(434);
   const previewTableRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const next = selectedOperation && operations[section].some((item) => item.id === selectedOperation)
+      ? selectedOperation
+      : operations[section][0].id;
+    setOperation(next);
+    setAnalysis(null);
+    setUndoAvailable(false);
+  }, [section, selectedOperation]);
 
   useEffect(() => {
     const table = previewTableRef.current;
@@ -308,13 +318,16 @@ export function FeatureWorkbench({ section, paths, cacheDirectory, settings, ins
     }
     setBusy(true);
     try {
-      const result = await invoke<unknown>("apply_tool", {
+      const result = await invoke<{ simulated?: boolean; plannedChanges?: number }>("apply_tool", {
         jobId: crypto.randomUUID(),
         operation,
         changes,
         options: optionsForOperation(),
       });
-      void result;
+      if (result.simulated) {
+        onNotice("info", t("settings.simulationResult", { count: result.plannedChanges ?? changes.length }));
+        return;
+      }
       setUndoAvailable(true);
       onUndoAvailabilityChange?.(true);
     } catch (error) {
@@ -369,6 +382,7 @@ export function FeatureWorkbench({ section, paths, cacheDirectory, settings, ins
 
   const canApply = analysis && !isReadOnly && analysis.rows.some((row) => row.selected);
   const operationLabel = operations[section].find((item) => item.id === operation)?.labelKey ?? operation;
+  const operationOptions = renderOptions(operation, options, setOption, pickPath, pickOutput, paths, t);
 
   useEffect(() => {
     if (!paletteRef) return;
@@ -385,13 +399,11 @@ export function FeatureWorkbench({ section, paths, cacheDirectory, settings, ins
 
   const controls = (
     <div className="workbench-controls">
-      {section !== "normalize" && <label className="tool-select">
-        <span>{t("workbench.tool")}</span>
-        <AccessibleSelect value={operation} ariaLabel={t("workbench.tool")} onChange={(value) => { setOperation(value); setAnalysis(null); setUndoAvailable(false); }} options={operations[section].map((item) => ({ value: item.id, label: t(item.labelKey) }))} />
-      </label>}
+      <div className="workbench-active-operation"><span>{t("workbench.currentTool")}</span><strong>{t(operationLabel)}</strong><small>{paths.length > 0 ? t("workbench.flow.selected", { count: paths.length }, paths.length) : t("workbench.flow.addFiles")}</small></div>
       {section === "normalize" && <p className="r128-hint">{t("normalize.hint")}</p>}
       {operation === "lyrics-search" && <p className="lyrics-privacy-note">{t("lyrics.privacy")}</p>}
-      {renderOptions(operation, options, setOption, pickPath, pickOutput, paths, t)}
+      {(operation === "covers-missing" || operation === "covers-fetch") && <p className="covers-howto-note">{t("covers.onlineHowTo")}</p>}
+      {operationOptions && <div className="workbench-option-group">{operationOptions}</div>}
       <button className="button-primary" onClick={() => void analyze()} disabled={busy} aria-busy={busy}>
         {busy ? <span className="button-spinner" aria-hidden="true" /> : <WandSparkles size={16} />} {busy ? t("workbench.analyzing") : t("workbench.analyze")}
       </button>
@@ -400,6 +412,19 @@ export function FeatureWorkbench({ section, paths, cacheDirectory, settings, ins
 
   return (
     <section className="workbench-card">
+      <div className={`workbench-flow${analysis ? " has-analysis" : ""}`} role="group" aria-label={t("workbench.flow.title")}>
+        <div className={`workbench-flow-step${paths.length > 0 ? " is-complete" : " is-current"}`}>
+          <span>01</span><div><strong>{t("workbench.flow.input")}</strong><small>{paths.length > 0 ? t("workbench.flow.selected", { count: paths.length }, paths.length) : t("workbench.flow.addFiles")}</small></div>
+        </div>
+        <i aria-hidden="true" />
+        <div className={`workbench-flow-step${analysis ? " is-complete" : paths.length > 0 ? " is-current" : ""}`}>
+          <span>02</span><div><strong>{t("workbench.flow.analyze")}</strong><small>{analysis ? t("workbench.flow.analyzed") : t("workbench.flow.waiting")}</small></div>
+        </div>
+        <i aria-hidden="true" />
+        <div className={`workbench-flow-step${analysis ? " is-current" : ""}`}>
+          <span>03</span><div><strong>{t("workbench.flow.review")}</strong><small>{analysis ? t("workbench.flow.reviewReady") : t("workbench.flow.reviewWaiting")}</small></div>
+        </div>
+      </div>
       {(section === "compare" || undoAvailable) && <div className={`workbench-heading ${section !== "compare" ? "workbench-heading-actions-only" : ""}`}>
         {section === "compare" && <h2>{t(operationLabel)}</h2>}
         {undoAvailable && (
@@ -409,9 +434,11 @@ export function FeatureWorkbench({ section, paths, cacheDirectory, settings, ins
         )}
       </div>}
 
-      {inspectorTarget ? createPortal(controls, inspectorTarget) : controls}
+      {controlsTarget ? createPortal(controls, controlsTarget) : controls}
 
-      {analysis ? (
+      {busy ? (
+        <div className="empty-state workbench-loading" role="status"><span className="button-spinner" aria-hidden="true" /><strong>{t("workbench.analyzing")}</strong></div>
+      ) : analysis ? (
         <div className="preview-card">
           <div className="preview-toolbar">
             <div>
@@ -492,7 +519,7 @@ export function FeatureWorkbench({ section, paths, cacheDirectory, settings, ins
                 </tbody>
               </table>
             ) : (
-              <div className="empty-state preview-empty">
+              <div className="empty-state preview-empty is-success" role="status">
                 <Check size={23} />
                 <strong>{t("workbench.emptyChanges")}</strong>
                 <span>{t("workbench.emptyChangesHint")}</span>
@@ -501,7 +528,7 @@ export function FeatureWorkbench({ section, paths, cacheDirectory, settings, ins
           </div>
         </div>
       ) : (
-        <div className="empty-state preview-empty">
+        <div className="empty-state preview-empty" role="status">
           <WandSparkles size={23} />
           <strong>{t("workbench.emptyPreview")}</strong>
           <span>{t("workbench.emptyPreviewHint")}</span>

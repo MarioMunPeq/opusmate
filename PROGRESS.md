@@ -2,9 +2,26 @@
 
 Actualizado: 2026-12-24
 
-## Publicación de la v0.9.9 (Windows)
+## Navegación lateral
 
-- La v0.9.9 añade la letra sincronizada: la búsqueda prefiere el texto LRC
+- El rail muestra las operaciones en grupos desplegados inicialmente. Letras online y búsqueda de carátulas tienen acceso directo, además de todas las herramientas de metadatos, carátulas y organización/informes.
+- El selector de operación se retiró del inspector. La operación se cambia desde el rail; a la derecha quedan sus opciones y vista previa. Se ajustó el rail para teclado, lector de pantalla y anchuras pequeñas.
+- Playwright cubre también que los accesos online estén visibles y abran la operación correcta. `npm run lint` y `npm run build` pasan; E2E reportó 3 escenarios correctos.
+
+## Estabilidad de tareas y seguridad
+
+- Las colas de conversión se guardan en `pending-conversion.json`; conservan las opciones y los archivos aún pendientes después de cerrar la app. El aviso de cola pendiente aparece en Convertir; también hay pausa entre archivos y reintento de fallidos.
+- El modo de simulación global impide aplicar operaciones de herramientas y evita crear conversiones; muestra los destinos previstos como omitidos por simulación.
+- El historial aplica retención configurable (30 días por defecto) y permite deshacer por archivo, tanto resultados creados como cambios respaldados.
+- La inicialización de SQLite se serializa y la prueba concurrente de primera apertura pasa. El aviso original `SQLite unable to open database file` sigue pendiente de confirmación manual en una ventana Tauri.
+- Playwright cubre navegación entre Biblioteca/Ajustes y el control de tema; ambos E2E pasan localmente y CI instala Chromium en el runner. No se versionan navegadores ni binarios.
+- Validación: `cargo fmt`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` (130 pruebas), lint/build frontend y 2 E2E Playwright correctos.
+
+## Publicación de la v0.10.0 (Windows)
+
+- La v0.10.0 reúne la navegación lateral, colas reanudables, historial selectivo,
+  simulación, informes detallados y mejoras de claridad visual. Añade E2E de Playwright en CI.
+- La v0.9.9 añadió la letra sincronizada: la búsqueda prefiere el texto LRC
   con marcas de tiempo de LRCLIB y lo incrusta intacto en el archivo; si no hay
   versión sincronizada, incrusta la letra normal.
 - La v0.9.8 incluye ajustes pequeños de scroll y arranque sobre la base de la

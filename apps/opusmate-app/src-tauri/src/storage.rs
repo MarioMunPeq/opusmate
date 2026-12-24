@@ -22,6 +22,7 @@ pub struct AppPaths {
     pub backups_dir: String,
     pub window_state: String,
     pub operation_history: String,
+    pub conversion_queue: String,
 }
 
 fn executable_directory() -> Option<PathBuf> {
@@ -83,8 +84,31 @@ pub fn resolve(app: &tauri::AppHandle) -> Result<AppPaths, Message> {
             .join("operation-history.json")
             .to_string_lossy()
             .into_owned(),
+        conversion_queue: data_dir
+            .join("pending-conversion.json")
+            .to_string_lossy()
+            .into_owned(),
         data_dir: data_dir.to_string_lossy().into_owned(),
     })
+}
+
+pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("No se pudo crear {}: {error}", parent.display()))?;
+    }
+    let bytes = serde_json::to_vec(value)
+        .map_err(|error| format!("No se pudo serializar {}: {error}", path.display()))?;
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, bytes)
+        .map_err(|error| format!("No se pudo guardar {}: {error}", temporary.display()))?;
+    std::fs::rename(&temporary, path)
+        .map_err(|error| format!("No se pudo actualizar {}: {error}", path.display()))
+}
+
+pub fn load_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 pub fn load_operation_history<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<Vec<T>> {

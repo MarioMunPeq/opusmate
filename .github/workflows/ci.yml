@@ -66,3 +66,9 @@ jobs:
       - name: Build del frontend
         working-directory: apps/opusmate-app
         run: npm run build
+      - name: Instalar Chromium para Playwright
+        working-directory: apps/opusmate-app
+        run: npx playwright install chromium
+      - name: Pruebas E2E del frontend
+        working-directory: apps/opusmate-app
+        run: npm run test:e2e

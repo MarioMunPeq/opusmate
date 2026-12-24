@@ -1,6 +1,6 @@
 # Roadmap de OpusMate
 
-Estado de versión: **v0.9.9**. La siguiente versión grande reunirá las funciones pendientes; la v1.0 se reserva para corregir errores, verificar los paquetes y publicar una versión estable. OpusMate se mantiene deliberadamente **solo para Windows**.
+Estado de versión: **v0.10.0**. La v1.0 se reserva para corregir errores, verificar los paquetes y publicar una versión estable. OpusMate se mantiene deliberadamente **solo para Windows**.
 Este documento recoge las ideas y su prioridad. Se actualiza a medida que se avanza.
 
 **Leyenda:** `[x]` hecho · `[ ]` pendiente · 🔥 prioridad alta · 💡 idea a valorar
@@ -206,7 +206,7 @@ documentación de Windows.
 
 ## Fase 4: Calidad y alcance de Windows (v0.10.0 – v1.0)
 
-- [ ] Tests de interfaz de extremo a extremo (Playwright) y test de integración del flujo completo
+- [x] Tests E2E Playwright de navegación/tema; Chromium se instala en CI sin guardar binarios en Git. Ampliar a flujo integrado Tauri al añadir un harness de escritorio.
 - [ ] Tests de rendimiento (benchmarks) en CI para detectar regresiones
 - [x] Alcance de producto limitado a **Windows 10/11**; Linux y macOS no forman parte del objetivo de v1.0
 - [ ] 💡 Firma de código del `.exe` (para evitar el aviso de SmartScreen), solo si hay uso real que lo justifique
@@ -214,6 +214,15 @@ documentación de Windows.
 - [ ] Revisión de licencias de ffmpeg y de todas las dependencias antes de la 1.0
 - [ ] Documentación de usuario (guía de uso con ejemplos) y de contribución
 - [ ] Hito **v1.0**: estable, documentada, Windows 10/11, actualizaciones automáticas y paquetes de salida revisados
+
+### Estabilidad de operaciones (tier S)
+
+- [ ] Confirmar en ejecución Tauri el cierre del aviso SQLite `unable to open database file`; la inicialización ahora se serializa y tiene prueba concurrente.
+- [x] Pausar y reanudar colas de conversión entre pistas.
+- [x] Persistir colas pendientes para reanudar tras cerrar la app y reintentar fallidos.
+- [x] Simulación global que bloquea escrituras de herramientas y conversiones.
+- [x] Historial con retención configurable y deshacer selectivo por archivo.
+- [x] Informe por lote con estados y motivos de cada archivo omitido o fallido.
 
 ---
 

@@ -48,11 +48,18 @@ calidad audible, y de paso limpia metadatos, carátulas y nombres de archivo.
 
 Está pensado para carpetas grandes: escaneo incremental, conversión en paralelo,
 vista previa antes de tocar nada y cancelación real cuando algo tarda demasiado.
+El menú lateral muestra las herramientas por grupos y da acceso directo a la
+búsqueda online de letras y carátulas; el inspector contiene las opciones de la
+operación activa.
 
-OpusMate se desarrolla y distribuye para **Windows 10/11**. La v0.9.9 incluye
-las mejoras completadas hasta ahora; la siguiente versión grande reunirá más
-funciones y la v1.0 se centrará en estabilidad
-y revisión de los paquetes de salida.
+OpusMate se desarrolla y distribuye para **Windows 10/11**. La v0.10.0 reúne
+mejoras de navegación, conversión, biblioteca y robustez; la v1.0 se centrará
+en estabilidad y revisión de los paquetes de salida.
+
+Las colas de conversión se guardan para reanudarlas después de cerrar la app;
+se pueden pausar entre pistas y reintentar solo los archivos fallidos. Ajustes
+incluye un modo de simulación para revisar operaciones sin aplicarlas y permite
+configurar la retención del historial reversible y deshacer archivos concretos.
 
 ## Demo y capturas
 
@@ -99,14 +106,14 @@ y revisión de los paquetes de salida.
 
 | Sección | Qué hace |
 |---|---|
-| **Convertir** | Opus, MP3, AAC y FLAC; calidades de 64–256 kbps, modo automático y límite para no superar el bitrate de una fuente con pérdida. Opciones de R128/LUFS, limpieza de marcas, carátulas y plantilla de nombre. Resumen con ahorro y motivos agrupados. |
+| **Convertir** | Opus, MP3, AAC y FLAC; calidades de 64–256 kbps, modo automático y límite para no superar el bitrate de una fuente con pérdida. Pausar y reanudar colas, persistencia al cerrar y reintento de fallidos. Opciones de R128/LUFS, limpieza de marcas, carátulas y plantilla de nombre. Resumen con ahorro y motivos agrupados. |
 | **Comparar** | Tamaño, ahorro, bitrate, loudness, forma de onda y espectro medio; escucha A/B y detección de posibles falsos lossless. |
 | **Biblioteca** | Escaneo incremental SQLite, estadísticas, búsqueda, filtros, orden, paginación y columnas opcionales. |
 | **Marcas de agua** | Detección en nombres y etiquetas, limpieza configurable con `rules.example.toml`, simulación y protección de campos de identidad. |
 | **Metadatos** | Edición masiva, autorrelleno desde nombre, normalización de texto, auditoría de campos incompletos, poda y renombrado con plantillas. |
 | **Carátulas** | Extraer, incrustar, quitar, redimensionar, buscar en MusicBrainz/Cover Art Archive y cachear miniaturas. |
 | **Duplicados** | Búsqueda por contenido, etiquetas, nombre, duración o huella acústica opcional (`fpcalc`); movimiento recuperable. |
-| **Herramientas** | Organización Artista/Álbum, listas M3U/M3U8, división CUE directa a Opus, copias de seguridad y restauración. |
+| **Herramientas** | Organización Artista/Álbum, listas M3U/M3U8, división CUE directa a Opus, copias de seguridad y restauración. El modo de simulación global evita aplicar cambios. |
 | **CLI** | Todos los flujos anteriores desde la terminal, con `--dry-run`, informes JSON/CSV y configuración persistente. |
 | **Idioma** | Interfaz en español e inglés, con cambio inmediato desde Ajustes; fechas, tamaños, números y plurales se adaptan al idioma. |
 | **Apariencia** | Rediseño Analog Studio con tema Oscuro, Claro o Sistema, navegación lateral, área de trabajo con inspector, barra de transporte y tipografías locales. Respeta la preferencia del sistema para movimiento reducido. |

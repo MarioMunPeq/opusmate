@@ -46,6 +46,7 @@ struct AppState {
     operations: Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>,
     undo: Mutex<Vec<tools::UndoHistoryRecord>>,
     watchers: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    paused_operations: Arc<Mutex<HashSet<String>>>,
 }
 
 fn save_history(app: &tauri::AppHandle, state: &AppState) {
@@ -61,6 +62,29 @@ fn save_history(app: &tauri::AppHandle, state: &AppState) {
         storage::save_operation_history(Path::new(&paths.operation_history), history.as_slice())
     {
         warn!(%error, "could not save operation history");
+    }
+}
+
+fn prune_history(app: &tauri::AppHandle, state: &AppState) {
+    let retention_days = storage::resolve(app)
+        .ok()
+        .and_then(|paths| load_config(Path::new(&paths.config)).ok())
+        .map(|config| u64::from(config.undo_retention_days.clamp(1, 3650)))
+        .unwrap_or(30);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(u128::from(u64::MAX)) as u64;
+    let oldest = now.saturating_sub(retention_days * 24 * 60 * 60 * 1000);
+    let mut changed = false;
+    if let Ok(mut history) = state.undo.lock() {
+        let previous = history.len();
+        history.retain(|entry| entry.created_unix_ms >= oldest);
+        changed = history.len() != previous;
+    }
+    if changed {
+        save_history(app, state);
     }
 }
 
@@ -87,6 +111,7 @@ fn record_undo(app: &tauri::AppHandle, state: &AppState, operation: &str, undo: 
         warn!(operation, "could not lock operation history after a change");
         return;
     }
+    prune_history(app, state);
     save_history(app, state);
 }
 
@@ -287,7 +312,7 @@ impl ProgressSink for TaskProgress {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct QueueConversionOptions {
     sources: Vec<String>,
@@ -308,10 +333,37 @@ struct QueueConversionOptions {
     copy_covers: bool,
     #[serde(default = "default_filename_template")]
     filename_template: String,
+    #[serde(default)]
+    simulate_only: bool,
+    #[serde(default)]
+    completed_sources: Vec<String>,
 }
 
 fn default_filename_template() -> String {
     DEFAULT_TEMPLATE.to_owned()
+}
+
+fn persist_queue_source(
+    path: &Path,
+    options: &mut QueueConversionOptions,
+    source: &Path,
+    completed: bool,
+) {
+    let source = source.to_string_lossy().into_owned();
+    if completed {
+        if !options
+            .completed_sources
+            .iter()
+            .any(|entry| entry == &source)
+        {
+            options.completed_sources.push(source);
+        }
+    } else {
+        options.completed_sources.retain(|entry| entry != &source);
+    }
+    if let Err(error) = storage::save_json(path, options) {
+        warn!(%error, "could not persist conversion queue progress");
+    }
 }
 
 #[tauri::command]
@@ -696,6 +748,12 @@ async fn apply_tool(
     changes: Vec<tools::ToolChange>,
     mut options: Value,
 ) -> Result<Value, Message> {
+    let settings = load_app_settings(app.clone())?;
+    if settings.simulate_only {
+        return Ok(
+            serde_json::json!({"simulated": true, "plannedChanges": changes.iter().filter(|change| change.selected).count()}),
+        );
+    }
     let history_app = app.clone();
     let history_operation = operation.clone();
     apply_ffmpeg_default(&app, &mut options)?;
@@ -798,8 +856,10 @@ async fn undo_last_operation(
 
 #[tauri::command]
 fn get_operation_history(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<tools::UndoHistoryItem>, Message> {
+    prune_history(&app, &state);
     let history = state
         .undo
         .lock()
@@ -812,8 +872,42 @@ fn get_operation_history(
             created_unix_ms: record.created_unix_ms,
             reversible: !record.undo.is_empty(),
             file_count: record.undo.file_count(),
+            paths: record
+                .undo
+                .paths()
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
         })
         .collect())
+}
+
+#[tauri::command]
+async fn undo_history_file(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: u64,
+    path: String,
+) -> Result<(), Message> {
+    let path = PathBuf::from(opusmate_core::paths::clean_path_string(&path));
+    let mut history = state
+        .undo
+        .lock()
+        .map_err(|_| Message::new("error.historyLock").es("No se pudo acceder al historial."))?;
+    let record = history
+        .iter_mut()
+        .find(|record| record.id == id)
+        .ok_or_else(|| {
+            Message::new("error.historyEntryMissing")
+                .es("La entrada del historial ya no está disponible.")
+        })?;
+    record
+        .undo
+        .undo_paths(&[path])
+        .map_err(|error| error.to_message())?;
+    drop(history);
+    save_history(&app, &state);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1325,6 +1419,19 @@ async fn convert_queue(
     job_id: String,
     options: QueueConversionOptions,
 ) -> Result<serde_json::Value, Message> {
+    if options.sources.is_empty() {
+        return Err(Message::new("error.noSources").es("Añade al menos un archivo para convertir."));
+    }
+    let paths = storage::resolve(&app)?;
+    let queue_path = PathBuf::from(paths.conversion_queue);
+    let mut persisted_options = options.clone();
+    persisted_options.completed_sources.sort();
+    persisted_options.completed_sources.dedup();
+    storage::save_json(&queue_path, &persisted_options).map_err(|detail| {
+        Message::new("error.queueSave")
+            .with("detail", &detail)
+            .es(format!("No se pudo guardar la cola: {detail}"))
+    })?;
     let history_app = app.clone();
     let QueueConversionOptions {
         sources,
@@ -1341,10 +1448,14 @@ async fn convert_queue(
         clean_tags,
         copy_covers,
         filename_template,
+        simulate_only,
+        completed_sources,
     } = options;
-    if sources.is_empty() {
-        return Err(Message::new("error.noSources").es("Añade al menos un archivo para convertir."));
-    }
+    let completed_set = completed_sources.into_iter().collect::<HashSet<_>>();
+    let sources = sources
+        .into_iter()
+        .filter(|source| !completed_set.contains(source))
+        .collect::<Vec<_>>();
     let output_format = parse_output_format(&format)?;
     let bitrate_choice = if quality == "auto" {
         BitrateChoice::Auto
@@ -1373,8 +1484,10 @@ async fn convert_queue(
 
     let app_for_task = app.clone();
     let event_job_id = job_id.clone();
+    let paused_operations = Arc::clone(&state.paused_operations);
     let task_progress = Arc::clone(&progress);
     let ffmpeg_path = default_ffmpeg_path(&app, ffmpeg.as_deref())?;
+    let task_queue_path = queue_path.clone();
     let task = tauri::async_runtime::spawn_blocking(move || {
         let sources = sources
             .into_iter()
@@ -1398,8 +1511,21 @@ async fn convert_queue(
         let mut source_bytes = 0_u64;
         let mut output_bytes = 0_u64;
         let mut cancelled = false;
+        let mut persistence_options = persisted_options;
 
         for (index, source) in sources.iter().enumerate() {
+            loop {
+                if token.load(Ordering::Relaxed) {
+                    break;
+                }
+                let paused = paused_operations
+                    .lock()
+                    .is_ok_and(|jobs| jobs.contains(&event_job_id));
+                if !paused {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
             if token.load(Ordering::Relaxed) {
                 cancelled = true;
                 break;
@@ -1429,6 +1555,7 @@ async fn convert_queue(
                         "status": "error",
                         "error": message
                     }));
+                    persist_queue_source(&task_queue_path, &mut persistence_options, source, false);
                     continue;
                 }
             };
@@ -1441,6 +1568,19 @@ async fn convert_queue(
                     "warning": Message::new("convert.sync.existing")
                         .es("El destino ya existe; se ha omitido.")
                 }));
+                persist_queue_source(&task_queue_path, &mut persistence_options, source, true);
+                continue;
+            }
+
+            if simulate_only {
+                items.push(serde_json::json!({
+                    "source": source,
+                    "destination": destination,
+                    "status": "skipped",
+                    "warning": Message::new("convert.simulated")
+                        .es("Simulación: no se ha escrito ningún archivo.")
+                }));
+                persist_queue_source(&task_queue_path, &mut persistence_options, source, true);
                 continue;
             }
 
@@ -1505,6 +1645,12 @@ async fn convert_queue(
                     "error": error.to_message()
                 }),
             };
+            persist_queue_source(
+                &task_queue_path,
+                &mut persistence_options,
+                source,
+                item["status"] != "error",
+            );
             items.push(item);
             task_progress.update(items.len(), total, source);
             let _ = app_for_task.emit(
@@ -1550,6 +1696,9 @@ async fn convert_queue(
             .es(format!("Falló la cola de conversión: {error}"))
     })?;
     unregister_job(&state, &job_id);
+    if let Ok(mut paused) = state.paused_operations.lock() {
+        paused.remove(&job_id);
+    }
     let result = match task {
         Ok(result) => result,
         Err(error) => {
@@ -1594,9 +1743,18 @@ async fn convert_queue(
         .get("cancelled")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
+    if !cancelled && failed == 0 {
+        let _ = std::fs::remove_file(&queue_path);
+    }
     if cancelled {
+        if let Ok(mut paused) = state.paused_operations.lock() {
+            paused.remove(&job_id);
+        }
         progress.cancel();
     } else {
+        if let Ok(mut paused) = state.paused_operations.lock() {
+            paused.remove(&job_id);
+        }
         let notice = if converted > 0 { "success" } else { "info" };
         progress.finish(
             Message::new("task.convertSummary")
@@ -1616,6 +1774,40 @@ async fn convert_queue(
 }
 
 #[tauri::command]
+fn get_pending_conversion_queue(
+    app: tauri::AppHandle,
+) -> Result<Option<QueueConversionOptions>, Message> {
+    let paths = storage::resolve(&app)?;
+    let path = PathBuf::from(paths.conversion_queue);
+    Ok(storage::load_json(&path))
+}
+
+#[tauri::command]
+fn discard_pending_conversion_queue(app: tauri::AppHandle) -> Result<(), Message> {
+    let paths = storage::resolve(&app)?;
+    let path = PathBuf::from(paths.conversion_queue);
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(Message::new("error.queueDiscard")
+            .with("detail", &error)
+            .es(format!("No se pudo descartar la cola pendiente: {error}"))),
+    }
+}
+
+#[tauri::command]
+async fn resume_pending_conversion(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+) -> Result<serde_json::Value, Message> {
+    let options = get_pending_conversion_queue(app.clone())?.ok_or_else(|| {
+        Message::new("error.pendingQueueMissing").es("No hay ninguna cola pendiente para reanudar.")
+    })?;
+    convert_queue(app, state, job_id, options).await
+}
+
+#[tauri::command]
 fn cancel_operation(state: State<'_, AppState>, job_id: String) -> Result<(), Message> {
     let operations = state.operations.lock().map_err(|_| {
         Message::new("error.stateLock").es("No se pudo acceder al estado de operaciones.")
@@ -1625,7 +1817,44 @@ fn cancel_operation(state: State<'_, AppState>, job_id: String) -> Result<(), Me
             .es("No existe una operación activa con ese identificador.")
     })?;
     token.store(true, Ordering::Relaxed);
+    if let Ok(mut paused) = state.paused_operations.lock() {
+        paused.remove(&job_id);
+    }
     info!(%job_id, "cancellation requested");
+    Ok(())
+}
+
+#[tauri::command]
+fn set_operation_paused(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    job_id: String,
+    paused: bool,
+) -> Result<(), Message> {
+    let active = state
+        .operations
+        .lock()
+        .map_err(|_| {
+            Message::new("error.stateLock").es("No se pudo acceder al estado de operaciones.")
+        })?
+        .contains_key(&job_id);
+    if !active {
+        return Err(Message::new("error.jobNotFound")
+            .es("No existe una operación activa con ese identificador."));
+    }
+    let mut paused_operations = state.paused_operations.lock().map_err(|_| {
+        Message::new("error.stateLock").es("No se pudo acceder al estado de operaciones.")
+    })?;
+    if paused {
+        paused_operations.insert(job_id.clone());
+    } else {
+        paused_operations.remove(&job_id);
+    }
+    drop(paused_operations);
+    let _ = app.emit(
+        "task-control",
+        serde_json::json!({"jobId": job_id, "paused": paused}),
+    );
     Ok(())
 }
 
@@ -1823,6 +2052,7 @@ fn main() {
             apply_tool,
             undo_last_operation,
             get_operation_history,
+            undo_history_file,
             load_app_settings,
             save_app_settings,
             audio_visuals,
@@ -1833,8 +2063,12 @@ fn main() {
             open_release_page,
             convert_track,
             convert_queue,
+            get_pending_conversion_queue,
+            discard_pending_conversion_queue,
+            resume_pending_conversion,
             preview_conversion_destination,
             cancel_operation,
+            set_operation_paused,
             frontend_ready,
             startup_paths,
             schedule_shutdown,

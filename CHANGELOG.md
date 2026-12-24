@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+
+- Reorganizado el rail izquierdo con accesos visibles a letras online y búsqueda de carátulas; las operaciones de metadatos, carátulas, organización e informes se eligen desde la izquierda y el inspector queda para sus opciones.
+- Las colas de conversión se guardan en los datos de la app, pueden pausarse entre pistas y reanudarse tras reiniciar; los archivos fallidos se reintentan por separado.
+- Ajustes añade simulación global, retención configurable del historial y deshacer selectivo por archivo.
+- Biblioteca serializa la inicialización de SQLite y añade una prueba de aperturas concurrentes; falta confirmar el aviso original en ejecución de Tauri.
+- Añadidos E2E Playwright para navegación y tema, integrados en CI. Los navegadores se descargan en la caché local/runner y no se guardan en el repositorio.
+- El informe por lote conserva el resultado y el motivo de los archivos omitidos y fallidos.
+- Biblioteca compacta la vista para que solo la lista de pistas tenga scroll; se aclaran la conversión automática y la búsqueda online de carátulas.
+
 ## 0.9.9
 
 - La búsqueda de letras ahora prefiere la letra sincronizada (LRC con marcas de tiempo) y la incrusta tal cual en el archivo; si no está disponible, usa la letra normal.

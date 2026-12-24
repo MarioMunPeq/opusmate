@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -16,6 +17,11 @@ use crate::metatags::{TagSnapshot, first_value, read_tag_snapshot};
 use crate::progress::{NoProgress, ProgressSink};
 use crate::reports::{ReportFormat, ReportResult, write_report};
 use crate::{CoreError, Result, error::io_error};
+
+// SQLite's WAL/schema setup is performed when each library connection opens.
+// Serialize that short setup phase so concurrent first readers cannot race the
+// initial journal/schema creation. Queries continue concurrently after setup.
+static LIBRARY_OPEN_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LibraryScanSummary {
@@ -583,6 +589,9 @@ pub fn converted_paths(database: &Path) -> Result<HashSet<PathBuf>> {
 }
 
 fn open_library(database: &Path) -> Result<Connection> {
+    let _open_guard = LIBRARY_OPEN_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(parent) = database
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -918,6 +927,26 @@ mod tests {
         open_library(&database).unwrap();
         let entries = list_library(&database, None, 10).unwrap();
         assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn concurrent_first_connections_initialize_library_database_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = temp.path().join("nested/library.sqlite3");
+        let workers = (0..12)
+            .map(|_| {
+                let database = database.clone();
+                std::thread::spawn(move || {
+                    let connection = open_library(&database).unwrap();
+                    connection
+                        .query_row("SELECT COUNT(*) FROM files", [], |row| row.get::<_, i64>(0))
+                        .unwrap()
+                })
+            })
+            .collect::<Vec<_>>();
+        for worker in workers {
+            assert_eq!(worker.join().unwrap(), 0);
+        }
     }
 
     #[test]

@@ -27,6 +27,10 @@ pub struct Config {
     pub check_updates: bool,
     /// Apaga el equipo cuando termina una cola de conversión completa.
     pub shutdown_on_finish: bool,
+    /// Evita aplicar cambios en la biblioteca y solo muestra vistas previas.
+    pub simulate_only: bool,
+    /// Días que se conservan las entradas del historial reversible.
+    pub undo_retention_days: u16,
 }
 
 impl Default for Config {
@@ -46,6 +50,8 @@ impl Default for Config {
             language: "auto".to_owned(),
             check_updates: true,
             shutdown_on_finish: false,
+            simulate_only: false,
+            undo_retention_days: 30,
         }
     }
 }

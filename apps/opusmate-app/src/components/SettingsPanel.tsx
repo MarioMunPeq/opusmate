@@ -22,6 +22,8 @@ export interface AppSettings {
   language: string;
   check_updates: boolean;
   shutdown_on_finish: boolean;
+  simulate_only: boolean;
+  undo_retention_days: number;
 }
 
 interface SettingsPanelProps {
@@ -45,6 +47,8 @@ const defaults: AppSettings = {
   language: "auto",
   check_updates: true,
   shutdown_on_finish: false,
+  simulate_only: false,
+  undo_retention_days: 30,
 };
 
 export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: SettingsPanelProps) {
@@ -253,8 +257,10 @@ export function SettingsPanel({ onNotice, onSettingsSaved, onCheckUpdates }: Set
         <CheckSetting label={t("settings.copyCovers")} checked={settings.copy_covers} onChange={(value) => update("copy_covers", value)} />
         <CheckSetting label={t("settings.checkUpdates")} checked={settings.check_updates} onChange={(value) => update("check_updates", value)} />
         <CheckSetting label={t("settings.shutdownOnFinish")} checked={settings.shutdown_on_finish} onChange={(value) => update("shutdown_on_finish", value)} />
+        <CheckSetting label={t("settings.simulateOnly")} checked={settings.simulate_only} onChange={(value) => update("simulate_only", value)} />
       </div>
       <p className="settings-hint">{t("settings.shutdownHint")}</p>
+      <label className="settings-history-retention">{t("settings.undoRetentionDays")}<input type="number" min={1} max={3650} value={settings.undo_retention_days} onChange={(event) => update("undo_retention_days", Math.max(1, Math.min(3650, Number(event.target.value) || 1)))} /></label>
       </section>
       <section id="settings-maintenance" className="settings-group">
       <div className="settings-section-heading">
